@@ -100,6 +100,9 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .rules { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .rules li { color: var(--ink); font-size: 14px; line-height: 1.45; padding-left: 14px; border-left: 2px solid var(--blood); }
 .card .btns { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.pname { display: grid; gap: 6px; font: 600 12px var(--f-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-dim); }
+.pname input { font: 600 20px var(--f-body); letter-spacing: 0; text-transform: none; color: var(--ink); background: #101614; border: 1px solid var(--panel-line); border-radius: 4px; padding: 12px 14px; }
+.pname input:focus { outline: 2px solid var(--trace); }
 .big { font: 700 16px var(--f-body); padding: 12px 20px; border-radius: 4px; border: 1px solid var(--alarm);
   background: var(--blood); color: #fff; cursor: pointer; }
 #vrSlot { display: contents; }
@@ -180,6 +183,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
       </select>
       <button class="act" id="spikeBtn">Simular susto</button>
     </div>
+    <button class="act" id="endBtn">Terminar sesión y ver reporte</button>
     <div id="bProg"><i></i></div>
     <label class="check"><input type="checkbox" id="autoReact" checked> El corazón reacciona a los sustos del juego</label>
     <label class="check"><input type="checkbox" id="natural" checked> Variabilidad natural (respiración)</label>
@@ -198,6 +202,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
       <li>Si ves a una enfermera quieta, no te acerques.</li>
       <li>Si ves la luz de una lámpara frontal y oyes pasos pesados, que no te vea el cirujano. Corre o escóndete en un armario.</li>
     </ul>
+    <label class="pname">Nombre del jugador<input id="playerName" maxlength="40" autocomplete="off" spellcheck="false" placeholder="Escribe tu nombre"></label>
     <p>Al empezar, quédate quieto 20 s mientras se mide tu baseline. Usa audífonos.</p>
     <div class="btns">
       <button class="big" id="playBtn">Jugar en pantalla</button>
@@ -211,7 +216,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
   <div class="card">
     <h1 id="endTitle">Esca<em>p</em>aste</h1>
     <p id="endStats"></p>
-    <div class="btns"><button class="big" id="againBtn">Jugar otra vez</button></div>
+    <div class="btns"><button class="big" id="reportBtn">Ver reporte completo</button><button class="act" id="dlBtn">Descargar datos (JSON)</button><button class="act" id="againBtn">Jugar otra vez</button></div>
+    <p class="note" id="endNote"></p>
   </div>
 </section>
 
@@ -1291,8 +1297,8 @@ let yaw = -Math.PI / 2, pitch = 0;
 dolly.position.set(cx(start[0]), 0, cz(start[1]));
 const input = { f: 0, b: 0, l: 0, r: 0, walk: 0 };
 const keyMap = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r' };
-addEventListener('keydown', e => { if (keyMap[e.code]) { input[keyMap[e.code]] = 1; e.preventDefault(); } });
-addEventListener('keyup', e => { if (keyMap[e.code]) input[keyMap[e.code]] = 0; });
+addEventListener('keydown', e => { if (e.target && e.target.tagName === 'INPUT') return; if (keyMap[e.code]) { input[keyMap[e.code]] = 1; e.preventDefault(); } });
+addEventListener('keyup', e => { if (e.target && e.target.tagName === 'INPUT') return; if (keyMap[e.code]) input[keyMap[e.code]] = 0; });
 const cvs = renderer.domElement; let dragging = false, lx = 0, ly = 0;
 function look(dx, dy) { yaw -= dx * 0.0032; pitch = clamp(pitch - dy * 0.0032, -1.2, 1.2); }
 cvs.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY;
@@ -1329,6 +1335,7 @@ function vrInput(dt) {
       btnPrev.x = bx; btnPrev.y = by;
       if (Math.hypot(x, y) > 0.15 && !dragged() && !hidden) { const f = forwardXZ().clone(), rt = new V3(-f.z, 0, f.x), sp = 1.6 * dt; tryMove((f.x * -y + rt.x * x) * sp, (f.z * -y + rt.z * x) * sp); }
     } else if (src.handedness === 'right') { const ba = !!gp.buttons[4]?.pressed; if (ba && !btnPrev.a) toggleHide(); btnPrev.a = ba;
+      const bb = !!gp.buttons[5]?.pressed; if (bb && running) { if (!btnPrev.bT) btnPrev.bT = performance.now(); else if (performance.now() - btnPrev.bT > 2000) { btnPrev.bT = 0; finish('terminada'); } } else btnPrev.bT = 0;
       if (Math.abs(x) > 0.7 && snapReady && !hidden) { snapReady = false; snapTurn(x > 0 ? -Math.PI / 6 : Math.PI / 6); } if (Math.abs(x) < 0.3) snapReady = true; } }
 }
 function snapTurn(a) { const before = getHead().clone(); dolly.rotation.y += a; dolly.updateMatrixWorld(true); const after = getHead(); dolly.position.x += before.x - after.x; dolly.position.z += before.z - after.z; }
@@ -1447,6 +1454,7 @@ $('baselineBtn').addEventListener('click', () => { algo.collecting = true; algo.
 $('collapse').addEventListener('click', () => { const b = $('monBody'), open = b.hidden; b.hidden = !open; $('collapse').textContent = open ? 'ocultar' : 'mostrar'; $('collapse').setAttribute('aria-expanded', String(open)); });
 function heartReact(amount) { if ($('autoReact').checked || amount >= 25) sim.spike = Math.min(60, sim.spike + amount); }
 function onBeat(rrSec) {
+  if (typeof SESSION !== 'undefined' && running) SESSION.rr.push([+(sim.t - startedAt).toFixed(2), Math.round(rrSec * 1000), espLive() ? 1 : 0]);
   sim.rr.push(rrSec * 1000); if (sim.rr.length > 30) sim.rr.shift();
   if (algo.collecting) { algo.collected.push(60 / rrSec);
     if (sim.t - algo.collectStart >= algo.collectDur) { algo.collecting = false; algo.baseline = algo.collected.reduce((a, b) => a + b, 0) / algo.collected.length;
@@ -2029,19 +2037,46 @@ function update(dt) {
   animDama(DAMA.rig, DAMA.g, DAMA.mode, dt); animReptante(R.rig, R.g, R.mode, dt); if (KM.ready) animCirujano(K.mode, dt); else animCarnicero(K.rig, K.g, K.mode, dt);
   scarePropsStep(dt); lampStep(); drawMonitors();
   hideUI();
-  atmosphere(dt); updateListener(); drawWrist();
+  atmosphere(dt); updateListener(); drawWrist(); recordTick();
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').style.opacity = 0; }
 }
 renderer.setAnimationLoop(now => { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); renderer.render(scene, camera); });
 
 function autoBaseline() { if (!algo.baseline && !algo.collecting) { $('baselineBtn').click(); toast('Quédate quieto…', 3); } }
+/* ================= SESSION RECORD + REPORT =================
+   Everything needed for the report: HR every 0.5 s with state and fear level, every RR interval, and every game event.
+   At the end it is saved on this device (localStorage), sent to <canal>/sesion over MQTT when connected, and can be downloaded. */
+const SESSION = { rr: [], samples: [], next: 0 };
+function recordTick() { if (!running || sim.t < SESSION.next) return; SESSION.next = sim.t + 0.5;
+  SESSION.samples.push([+(sim.t - startedAt).toFixed(1), +sim.hr.toFixed(1), algo.state, +level.toFixed(3), espLive() ? 1 : 0, hidden ? 1 : 0]); }
+function playerName() { return ($('playerName').value || '').trim() || 'Jugador'; }
+function buildSession(outcome) {
+  const t0 = startedAt;
+  return { v: 1, id: 'S' + Date.now().toString(36), name: playerName(), date: new Date().toISOString(), outcome, durationS: +(sim.t - t0).toFixed(1),
+    baseline: algo.baseline ? +algo.baseline.toFixed(1) : null, baselineDur: algo.collectDur, thresholds: { up: algo.UP, down: algo.DOWN, persistS: algo.PERSIST },
+    source: ESP.mode === 'esp' ? 'esp32' : 'simulada', broker: ESP.mode === 'esp' ? ESP.cfg.topic : null, keys: keysTaken,
+    samples: SESSION.samples, rr: SESSION.rr, events: events.filter(e => e.type !== 'modelo').map(e => ({ ...e, t: +(e.t - t0).toFixed(2) })) }; }
+function saveSession(S) { const txt = JSON.stringify(S);
+  try { const all = JSON.parse(localStorage.getItem('latidoSesiones') || '[]'); all.unshift(S); while (all.length > 8) all.pop(); localStorage.setItem('latidoSesiones', JSON.stringify(all)); }
+  catch (e) { try { localStorage.setItem('latidoSesiones', JSON.stringify([S])); } catch (e2) {} }
+  try { if (ESP.client && ESP.connected) { ESP.client.publish(ESP.cfg.topic + '/sesion', txt, { qos: 1, retain: true }); return 'enviado'; } } catch (e) {}
+  return 'local'; }
+function downloadSession(S) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' }));
+  a.download = 'latido_' + S.name.replace(/[^\wáéíóúñÁÉÍÓÚÑ-]+/g, '_') + '_' + S.date.slice(0, 16).replace(/[:T]/g, '-') + '.json'; document.body.appendChild(a); a.click(); a.remove(); }
+let LAST_SESSION = null;
 function begin() { autoBaseline(); initAudio(); if (AC.state === 'suspended') AC.resume(); $('startScreen').hidden = true; running = true; startedAt = sim.t; logEvent('game_start'); }
-function finish() { running = false; logEvent('escape'); const s = renderer.xr.getSession(); if (s) s.end(); if (document.pointerLockElement) document.exitPointerLock();
+function finish(outcome = 'escapo') { if (!running) return; running = false; logEvent(outcome === 'escapo' ? 'escape' : 'fin_sesion', outcome); const s = renderer.xr.getSession(); if (s) s.end(); if (document.pointerLockElement) document.exitPointerLock();
   const n = t => events.filter(e => e.type === t).length;
+  LAST_SESSION = buildSession(outcome); const where = saveSession(LAST_SESSION);
+  $('endTitle').innerHTML = outcome === 'escapo' ? 'Esca<em>p</em>aste' : 'Fin de la <em>s</em>esión';
+  $('endNote').textContent = playerName() + ' · sesión guardada en este dispositivo' + (where === 'enviado' ? ' y enviada al reporte por MQTT (' + ESP.cfg.topic + '/sesion).' : '.');
   $('endStats').textContent = `Tiempo: ${(sim.t - startedAt).toFixed(0)} s · Screamers: ${n('screamer')} · Veces que viste al Paciente: ${n('techo_visto')} · Persecuciones: ${n('carnicero') ? events.filter(e => e.detail === 'te_vio').length : 0} · Te atrapó: ${n('attack')} · Cambios de estado: ${n('state')}.`;
   $('endScreen').hidden = false; }
 $('playBtn').addEventListener('click', begin);
 $('againBtn').addEventListener('click', () => location.reload());
+$('reportBtn').addEventListener('click', () => { if (LAST_SESSION) window.open('reporte.html?id=' + LAST_SESSION.id, '_blank'); });
+$('dlBtn').addEventListener('click', () => { if (LAST_SESSION) downloadSession(LAST_SESSION); });
+$('endBtn').addEventListener('click', () => { if (running) finish('terminada'); else toast('Primero empieza a jugar'); });
 
 // wrist monitor in VR
 const wristCv = makeCanvas(512, 256), wristTex = new THREE.CanvasTexture(wristCv); wristTex.colorSpace = THREE.SRGBColorSpace;
@@ -2059,7 +2094,7 @@ function drawWrist() {
   g.fillStyle = '#d9e2de'; g.font = '30px monospace';
   g.fillText(algo.collecting ? 'Quédate quieto…' : algo.baseline ? 'ΔFC ' + (algo.dRel >= 0 ? '+' : '') + Math.round(algo.dRel * 100) + ' %' : '', 24, 170);
   g.fillText(hidden ? 'ESCONDIDO' : nearLocker() ? 'A: esconderte' : 'Tarjeta ' + keysTaken + '/1', 300, 170);
-  g.fillStyle = '#ff3344'; g.fillRect(24, 190, 464 * level, 8); g.fillStyle = '#7d8b86'; g.font = '26px monospace'; g.fillText(hidden ? 'A: salir del armario' : 'X: susto  Y: calma  A: esconderte', 24, 238);
+  g.fillStyle = '#ff3344'; g.fillRect(24, 190, 464 * level, 8); g.fillStyle = '#7d8b86'; g.font = '26px monospace'; g.fillText(hidden ? 'A: salir del armario' : 'A: esconderte  B (2 s): terminar', 24, 238);
   wristTex.needsUpdate = true;
 }
 (async function () {
@@ -2075,7 +2110,7 @@ function drawWrist() {
 if (innerWidth < 640) $('collapse').click();
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 loadCirujano(); loadEnfermera(); loadPaciente();
-window.__latido = { ESP, espLive, PM, NM, KM, setMorphNurse: on => setMorph(DAMA.rig, on), mapFree: (x, z) => cellAt(x, z) !== '#', scene, hemi, camera, GURNEY, CHAIR, CURT, MON, MONS, SCARES, solids, scarePropsStep, DAMA, R, K, DS, RC, KC, DIR, lockers, decals, shut, sealed, startScream, startCeiling, startHunt, startMajor, toggleHide, get hidden() { return hidden; },
+window.__latido = { SESSION, finish, buildSession, ESP, espLive, PM, NM, KM, setMorphNurse: on => setMorph(DAMA.rig, on), mapFree: (x, z) => cellAt(x, z) !== '#', scene, hemi, camera, GURNEY, CHAIR, CURT, MON, MONS, SCARES, solids, scarePropsStep, DAMA, R, K, DS, RC, KC, DIR, lockers, decals, shut, sealed, startScream, startCeiling, startHunt, startMajor, toggleHide, get hidden() { return hidden; },
   get level() { return level; }, get hrAro() { return hrAro; }, flashlight, sim, algo, events, keys, triggers, dolly,
   tick: (sec, step = 0.02) => { for (let t = 0; t < sec; t += step) update(step); }, setYaw: v => { yaw = v; }, setPitch: v => { pitch = v; }, teleport: (c, r) => { dolly.position.set(cx(c), 0, cz(r)); } };
 </script>

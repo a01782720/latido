@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Reporte de sesión · Latido VR</title>
+<style>
+:root { --ink: #1b2420; --dim: #5b6a64; --line: #d8e0dc; --bg: #f6f8f7; --card: #fff; --acc: #0f7a43; --med: #c98400; --hi: #c4202f; --low: #2a7d57; --mono: ui-monospace, Menlo, Consolas, monospace; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 60px; display: grid; gap: 18px; }
+header.top { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.eyebrow { font: 700 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--acc); }
+h1 { margin: 4px 0 0; font-size: 28px; letter-spacing: -.01em; }
+h2 { margin: 0 0 10px; font-size: 17px; }
+h3 { margin: 14px 0 6px; font-size: 14px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 18px; break-inside: avoid; }
+.tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+button, select, .file { font: 600 13px system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; cursor: pointer; }
+button.primary { background: var(--acc); color: #fff; border-color: var(--acc); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.kpi { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+.kpi b { display: block; font: 700 24px var(--mono); font-variant-numeric: tabular-nums; }
+.kpi span { color: var(--dim); font-size: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+th { color: var(--dim); font-weight: 600; font-size: 12px; }
+td.n { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font: 600 11px var(--mono); color: #fff; }
+.p0 { background: var(--low); } .p1 { background: var(--med); } .p2 { background: var(--hi); }
+.bar { height: 22px; display: flex; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
+.bar i { display: block; height: 100%; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--dim); margin-top: 6px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+svg text { font-family: system-ui, sans-serif; }
+.chart { width: 100%; overflow-x: auto; }
+.interp p { margin: 0 0 8px; }
+.warn { background: #fff5e0; border: 1px solid #f0d49a; border-radius: 6px; padding: 10px 12px; font-size: 13px; }
+.muted { color: var(--dim); }
+#empty { text-align: center; padding: 40px 16px; }
+ol.meth li { margin-bottom: 6px; }
+@media print { body { background: #fff; } .tools, #picker { display: none !important; } main { padding: 0; } .card { border-color: #ccc; } }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div><div class="eyebrow">Latido VR · Reporte de sesión</div><h1 id="title">Reporte del jugador</h1><div class="muted" id="subtitle"></div></div>
+    <div class="tools" id="picker">
+      <select id="sessSel" aria-label="Sesión"></select>
+      <label class="file">Abrir archivo JSON<input type="file" id="fileIn" accept=".json,application/json" hidden></label>
+      <button id="mqttBtn">Recibir por MQTT</button>
+      <button id="csvBtn">CSV</button>
+      <button class="primary" onclick="print()">Imprimir / PDF</button>
+    </div>
+  </header>
+  <div id="mqttInfo" class="muted" style="font-size:12px"></div>
+  <section class="card" id="empty"><h2>No hay sesión cargada</h2><p class="muted">Termina una partida en este dispositivo, abre el archivo JSON descargado, o toca «Recibir por MQTT» para traer la última sesión enviada por el juego.</p></section>
+  <div id="report" hidden></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const f1 = x => x == null || !isFinite(x) ? '—' : (Math.round(x * 10) / 10).toString();
+const f0 = x => x == null || !isFinite(x) ? '—' : Math.round(x).toString();
+const mmss = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN;
+const sd = a => { if (a.length < 2) return NaN; const m = mean(a); return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1)); };
+let SESS = [], CUR = null;
+try { SESS = JSON.parse(localStorage.getItem('latidoSesiones') || '[]'); } catch (e) {}
+
+// ---- which events count as stimuli, and how they are named in the report
+const CAT = {
+  screamer: ['Enfermera (screamer)', '#c4202f'], dama: ['Enfermera aparece', '#e0606b'], scare: ['Susto fijo', '#7a3fb0'],
+  techo_visto: ['Paciente visto en el techo', '#2a6fb0'], techo_cuelga: ['Paciente baja frente a la cara', '#1b4f80'],
+  persec: ['Cirujano te detecta', '#c98400'], attack: ['Cirujano te atrapa', '#8a5a00'], camilla: ['Camilla rueda hacia ti', '#5a3fb0'],
+  silla: ['Silla de ruedas', '#5a3fb0'], cortina: ['Cortina', '#5a3fb0'], ambient: ['Evento de ambiente', '#7d8b86'] };
+function category(e) {
+  if (e.type === 'screamer') return 'screamer';
+  if (e.type === 'dama' && /aparicion/.test(e.detail || '')) return 'dama';
+  if (e.type === 'scare') return 'scare';
+  if (e.type === 'techo_visto') return 'techo_visto';
+  if (e.type === 'techo_cuelga') return 'techo_cuelga';
+  if (e.type === 'carnicero' && e.detail === 'te_vio') return 'persec';
+  if (e.type === 'attack') return 'attack';
+  if (['camilla', 'silla', 'cortina'].includes(e.type)) return e.type;
+  if (e.type === 'ambient') return 'ambient';
+  return null; }
+const SCARE_NAMES = { S1: 'S1 · camilla', S2: 'S2 · silla de ruedas', S3: 'S3 · cortina', S4: 'S4 · monitores en línea plana', S5: 'S5 · altavoz + apagón' };
+
+function analyse(S) {
+  const sm = S.samples.map(([t, hr, st, lv, live, hid]) => ({ t, hr, st, lv, live, hid })), dur = S.durationS || (sm.length ? sm.at(-1).t : 0);
+  const base = S.baseline, bEnd = Math.min(dur, S.baselineDur || 20);
+  const hrAt = (a, b) => sm.filter(p => p.t >= a && p.t <= b).map(p => p.hr);
+  const game = sm.filter(p => p.t > bEnd), gameHr = game.map(p => p.hr);
+  // time in each state (after baseline)
+  const stT = [0, 0, 0]; let liveN = 0; for (let i = 1; i < sm.length; i++) { const dt = sm[i].t - sm[i - 1].t; if (sm[i].st >= 0) stT[sm[i].st] += dt; if (sm[i].live) liveN++; }
+  // HRV from RR intervals
+  const rrAll = S.rr.map(([t, rr, live]) => ({ t, rr, live })), clean = [];
+  for (let i = 0; i < rrAll.length; i++) { const r = rrAll[i].rr, p = clean.length ? clean.at(-1).rr : r; if (r >= 300 && r <= 2000 && Math.abs(r - p) / p <= 0.25) clean.push(rrAll[i]); }
+  const hrv = arr => { const r = arr.map(x => x.rr); if (r.length < 5) return null; const d = []; for (let i = 1; i < r.length; i++) d.push(r[i] - r[i - 1]);
+    return { n: r.length, meanRR: mean(r), meanHR: 60000 / mean(r), sdnn: sd(r), rmssd: Math.sqrt(mean(d.map(x => x * x))), pnn50: d.filter(x => Math.abs(x) > 50).length / d.length * 100 }; };
+  const hrvBase = hrv(clean.filter(x => x.t <= bEnd)), hrvGame = hrv(clean.filter(x => x.t > bEnd));
+  const hrvByState = [0, 1, 2].map(st => hrv(clean.filter(x => { const p = sm.reduce((a, b) => Math.abs(b.t - x.t) < Math.abs(a.t - x.t) ? b : a, sm[0] || { st: -1 }); return x.t > bEnd && p.st === st; })));
+  // reaction to each stimulus
+  const reactions = [];
+  for (const e of S.events) { const c = category(e); if (!c || e.t < bEnd) continue;
+    const pre = mean(hrAt(e.t - 5, e.t)), win = sm.filter(p => p.t >= e.t && p.t <= e.t + 12); if (!win.length || !isFinite(pre)) continue;
+    const pk = win.reduce((a, b) => b.hr > a.hr ? b : a), d = pk.hr - pre;
+    let rec = null; if (d >= 3) { const thr = pre + d * 0.3; const after = sm.find(p => p.t > pk.t && p.hr <= thr && p.t <= pk.t + 40); rec = after ? after.t - pk.t : null; }
+    reactions.push({ t: e.t, cat: c, label: c === 'scare' ? 'Susto fijo ' + (SCARE_NAMES[e.detail] || e.detail) : c === 'screamer' && e.detail ? CAT[c][0] + ' · ' + e.detail : CAT[c][0],
+      pre, peak: pk.hr, d, dPct: d / pre * 100, lat: pk.t - e.t, rec, resp: d >= 5 || (base && pk.hr >= base * 1.1) }); }
+  const byCat = {}; for (const r of reactions) { (byCat[r.cat] = byCat[r.cat] || []).push(r); }
+  const states = S.events.filter(e => e.type === 'state').map(e => ({ t: e.t, s: ['bajo', 'medio', 'alto'].indexOf(e.detail) }));
+  const cnt = (type, det) => S.events.filter(e => e.type === type && (det == null || e.detail === det)).length;
+  const hideN = cnt('hide'), hideT = (() => { let t = 0; for (let i = 1; i < sm.length; i++) if (sm[i].hid) t += sm[i].t - sm[i - 1].t; return t; })();
+  const peakAll = sm.length ? sm.reduce((a, b) => b.hr > a.hr ? b : a) : null;
+  return { sm, dur, base, bEnd, gameHr, stT, livePct: sm.length ? liveN / sm.length * 100 : 0, clean, rawN: rrAll.length, hrvBase, hrvGame, hrvByState, reactions, byCat, states, cnt, hideN, hideT, peakAll };
+}
+
+function chartHR(S, A) {
+  const W = 1000, H = 300, L = 46, R = 12, T = 16, B = 34, sm = A.sm; if (!sm.length) return '';
+  const tMax = Math.max(A.dur, 1), hrs = sm.map(p => p.hr), lo = Math.floor(Math.min(...hrs, A.base || 999) / 5) * 5 - 5, hi = Math.ceil(Math.max(...hrs, (A.base || 0) * 1.25) / 5) * 5 + 5;
+  const x = t => L + (W - L - R) * t / tMax, y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  let g = '';
+  // state bands
+  for (let i = 1; i < sm.length; i++) { const st = sm[i].st; if (st < 0) continue; g += `<rect x="${x(sm[i - 1].t).toFixed(1)}" y="${T}" width="${(x(sm[i].t) - x(sm[i - 1].t) + 0.6).toFixed(1)}" height="${H - T - B}" fill="${['#2a7d57', '#c98400', '#c4202f'][st]}" opacity=".08"/>`; }
+  g += `<rect x="${L}" y="${T}" width="${(x(A.bEnd) - L).toFixed(1)}" height="${H - T - B}" fill="#5b6a64" opacity=".08"/><text x="${L + 4}" y="${T + 12}" font-size="10" fill="#5b6a64">calibración</text>`;
+  for (let v = lo; v <= hi; v += 10) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e3e8e6"/><text x="${L - 6}" y="${y(v) + 3}" font-size="10" fill="#5b6a64" text-anchor="end">${v}</text>`;
+  const step = tMax > 600 ? 120 : tMax > 240 ? 60 : 30; for (let t = 0; t <= tMax; t += step) g += `<text x="${x(t)}" y="${H - B + 14}" font-size="10" fill="#5b6a64" text-anchor="middle">${mmss(t)}</text>`;
+  if (A.base) for (const [k, c, lab] of [[1, '#2a7d57', 'baseline'], [1.1, '#c98400', '+10 %'], [1.2, '#c4202f', '+20 %']]) g += `<line x1="${L}" x2="${W - R}" y1="${y(A.base * k)}" y2="${y(A.base * k)}" stroke="${c}" stroke-dasharray="${k === 1 ? '0' : '5 4'}" stroke-width="1"/><text x="${W - R - 2}" y="${y(A.base * k) - 3}" font-size="10" fill="${c}" text-anchor="end">${lab} (${f0(A.base * k)})</text>`;
+  for (const r of A.reactions) { const c = CAT[r.cat][1]; g += `<line x1="${x(r.t)}" x2="${x(r.t)}" y1="${T}" y2="${H - B}" stroke="${c}" stroke-width="1" opacity=".55"/><circle cx="${x(r.t)}" cy="${T + 4}" r="3.5" fill="${c}"><title>${esc(r.label)} · ${mmss(r.t)} · +${f1(r.d)} lpm</title></circle>`; }
+  g += `<polyline fill="none" stroke="#0f7a43" stroke-width="1.8" points="${sm.map(p => x(p.t).toFixed(1) + ',' + y(p.hr).toFixed(1)).join(' ')}"/>`;
+  g += `<text x="12" y="${T + (H - T - B) / 2}" font-size="10" fill="#5b6a64" transform="rotate(-90 12 ${T + (H - T - B) / 2})" text-anchor="middle">FC (lpm)</text>`;
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Frecuencia cardiaca durante la sesión">${g}</svg></div>`; }
+
+function chartRR(A) {
+  const W = 1000, H = 150, L = 46, R = 12, T = 10, B = 24, c = A.clean; if (c.length < 5) return '';
+  const tMax = Math.max(A.dur, 1), lo = Math.min(...c.map(p => p.rr)) - 20, hi = Math.max(...c.map(p => p.rr)) + 20;
+  const x = t => L + (W - L - R) * t / tMax, y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  let g = ''; for (const v of [lo + 20, (lo + hi) / 2, hi - 20]) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e3e8e6"/><text x="${L - 6}" y="${y(v) + 3}" font-size="10" fill="#5b6a64" text-anchor="end">${f0(v)}</text>`;
+  g += c.map(p => `<circle cx="${x(p.t).toFixed(1)}" cy="${y(p.rr).toFixed(1)}" r="1.6" fill="#2a6fb0"/>`).join('');
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Tacograma RR">${g}<text x="${L}" y="${H - 6}" font-size="10" fill="#5b6a64">tiempo →  (cada punto es un latido; eje vertical: intervalo RR en ms)</text></svg></div>`; }
+
+function interpretation(S, A) {
+  const out = [], b = A.base, g = A.gameHr, gm = mean(g), gmax = Math.max(...g, 0);
+  if (b) out.push(`La frecuencia cardiaca en reposo (calibración de ${f0(A.bEnd)} s) fue de <b>${f1(b)} lpm</b>. Durante el juego promedió <b>${f1(gm)} lpm</b> (${gm >= b ? '+' : ''}${f1((gm - b) / b * 100)} % sobre el reposo) y alcanzó un máximo de <b>${f0(gmax)} lpm</b> (${gmax >= b ? '+' : ''}${f1((gmax - b) / b * 100)} %).`);
+  const tot = A.stT[0] + A.stT[1] + A.stT[2];
+  if (tot > 0) out.push(`El sistema clasificó al jugador en estado <b>bajo ${f0(A.stT[0] / tot * 100)} %</b>, <b>medio ${f0(A.stT[1] / tot * 100)} %</b> y <b>alto ${f0(A.stT[2] / tot * 100)} %</b> del tiempo de juego, con ${A.states.length} cambios de estado. ${A.stT[2] > 0 ? 'Llegar a estado alto indica que su FC se sostuvo al menos 3 s por encima de +20 % del reposo, es decir, una activación fisiológica clara.' : A.stT[1] > 0 ? 'No llegó a estado alto: las subidas superaron +10 % pero no se sostuvieron por encima de +20 %.' : 'No hubo subidas sostenidas por encima de +10 %: el jugador se mantuvo cerca de su reposo.'}`);
+  const rs = A.reactions.filter(r => r.cat !== 'ambient');
+  if (rs.length) { const best = rs.reduce((a, c) => c.d > a.d ? c : a), resp = rs.filter(r => r.resp).length;
+    const cats = Object.entries(A.byCat).filter(([k]) => k !== 'ambient').map(([k, v]) => [k, mean(v.map(r => r.d)), v.length]).sort((a, c) => c[1] - a[1]);
+    out.push(`De ${rs.length} estímulos de miedo, <b>${resp}</b> (${f0(resp / rs.length * 100)} %) provocaron una respuesta cardiaca (subida ≥ 5 lpm o por encima de +10 % del reposo en los 12 s siguientes). La reacción más fuerte fue ante <b>${esc(best.label)}</b> en el minuto ${mmss(best.t)}: de ${f0(best.pre)} a ${f0(best.peak)} lpm (+${f1(best.d)} lpm, +${f1(best.dPct)} %), con el pico a los ${f1(best.lat)} s${best.rec != null ? ' y recuperación en ' + f1(best.rec) + ' s' : ''}.`);
+    if (cats.length > 1) out.push(`Por tipo de estímulo, el orden de mayor a menor respuesta promedio fue: ${cats.map(([k, m, n]) => `${CAT[k][0].toLowerCase()} (+${f1(m)} lpm, n=${n})`).join('; ')}.`); }
+  const lat = A.reactions.filter(r => r.d >= 5).map(r => r.lat), rec = A.reactions.filter(r => r.rec != null).map(r => r.rec);
+  if (lat.length) out.push(`En las respuestas claras, el pico llegó en promedio a los <b>${f1(mean(lat))} s</b> del estímulo${rec.length ? ` y la FC volvió a menos del 30 % de la subida en <b>${f1(mean(rec))} s</b> en promedio` : ''}. Latencias de 2–6 s son típicas de una respuesta simpática de sobresalto; recuperaciones lentas sugieren que el miedo se mantuvo (anticipación).`);
+  if (A.hrvBase && A.hrvGame) { const dr = (A.hrvGame.rmssd - A.hrvBase.rmssd) / A.hrvBase.rmssd * 100;
+    out.push(`Variabilidad cardiaca: el RMSSD pasó de <b>${f1(A.hrvBase.rmssd)} ms</b> en reposo a <b>${f1(A.hrvGame.rmssd)} ms</b> durante el juego (${dr >= 0 ? '+' : ''}${f1(dr)} %). ${dr < -10 ? 'La caída del RMSSD es consistente con un retiro de la actividad parasimpática (vagal) bajo estrés, lo esperado ante el miedo.' : dr > 10 ? 'El aumento del RMSSD puede deberse a movimiento, respiración irregular o artefactos; conviene revisar la calidad de la señal.' : 'No hubo un cambio importante en la variabilidad.'} La calibración es corta (${f0(A.bEnd)} s), así que el RMSSD de reposo es una estimación.`); }
+  out.push(`Encuentros: ${A.cnt('screamer')} screamers, ${A.cnt('techo_visto')} veces vio al Paciente en el techo, ${A.cnt('carnicero', 'te_vio')} detecciones del Cirujano, ${A.cnt('attack')} capturas y ${A.hideN} veces se escondió (${f0(A.hideT)} s escondido en total). Resultado: ${S.outcome === 'escapo' ? '<b>escapó</b> del hospital' : 'la sesión se terminó antes de escapar'} en ${mmss(A.dur)} min.`);
+  return out.map(p => `<p>${p}</p>`).join(''); }
+
+function render(S) {
+  CUR = S; const A = analyse(S); $('empty').hidden = true; const rep = $('report'); rep.hidden = false;
+  $('title').textContent = 'Reporte de ' + S.name; $('subtitle').textContent = new Date(S.date).toLocaleString('es-MX', { dateStyle: 'long', timeStyle: 'short' }) + ' · señal ' + (S.source === 'esp32' ? 'ESP32 (ECG real)' : 'simulada') + ' · sesión ' + S.id;
+  const tot = A.stT[0] + A.stT[1] + A.stT[2] || 1, b = A.base;
+  const warn = [];
+  if (S.source !== 'esp32' || A.livePct < 50) warn.push(`La señal fue real solo el ${f0(A.livePct)} % del tiempo${S.source !== 'esp32' ? ' (sesión en modo simulado)' : ''}. Las métricas de variabilidad solo son válidas con ECG real.`);
+  if (A.rawN && A.clean.length / A.rawN < 0.85) warn.push(`Se descartaron ${f0((1 - A.clean.length / A.rawN) * 100)} % de los intervalos RR por artefacto (fuera de 300–2000 ms o cambio > 25 %). Revisa los electrodos.`);
+  const hrvRow = (lab, h) => `<tr><td>${lab}</td><td class="n">${h ? h.n : '—'}</td><td class="n">${h ? f0(h.meanRR) : '—'}</td><td class="n">${h ? f1(h.meanHR) : '—'}</td><td class="n">${h ? f1(h.sdnn) : '—'}</td><td class="n">${h ? f1(h.rmssd) : '—'}</td><td class="n">${h ? f1(h.pnn50) : '—'}</td></tr>`;
+  const catRows = Object.entries(A.byCat).sort((a, c) => mean(c[1].map(r => r.d)) - mean(a[1].map(r => r.d))).map(([k, v]) => `<tr><td><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${CAT[k][1]};margin-right:6px"></i>${CAT[k][0]}</td><td class="n">${v.length}</td><td class="n">+${f1(mean(v.map(r => r.d)))}</td><td class="n">+${f1(Math.max(...v.map(r => r.d)))}</td><td class="n">${f0(v.filter(r => r.resp).length / v.length * 100)} %</td><td class="n">${f1(mean(v.map(r => r.lat)))}</td></tr>`).join('');
+  const evRows = A.reactions.map(r => `<tr><td class="n">${mmss(r.t)}</td><td>${esc(r.label)}</td><td class="n">${f0(r.pre)}</td><td class="n">${f0(r.peak)}</td><td class="n">${r.d >= 0 ? '+' : ''}${f1(r.d)}</td><td class="n">${r.d >= 0 ? '+' : ''}${f1(r.dPct)} %</td><td class="n">${f1(r.lat)} s</td><td class="n">${r.rec != null ? f1(r.rec) + ' s' : '—'}</td><td>${r.resp ? '✔' : ''}</td></tr>`).join('');
+  const stRows = A.states.map(s => `<tr><td class="n">${mmss(s.t)}</td><td><span class="pill p${s.s}">${['BAJO', 'MEDIO', 'ALTO'][s.s]}</span></td></tr>`).join('');
+  const gm = mean(A.gameHr);
+  rep.innerHTML = `
+  ${warn.length ? `<div class="warn">${warn.map(esc).join('<br>')}</div>` : ''}
+  <section class="card"><h2>Resumen</h2><div class="kpis">
+    <div class="kpi"><b>${mmss(A.dur)}</b><span>duración (min:s)</span></div>
+    <div class="kpi"><b>${f1(b)}</b><span>FC en reposo (lpm)</span></div>
+    <div class="kpi"><b>${f1(gm)}</b><span>FC media en juego${b ? ` (${gm >= b ? '+' : ''}${f1((gm - b) / b * 100)} %)` : ''}</span></div>
+    <div class="kpi"><b>${A.peakAll ? f0(A.peakAll.hr) : '—'}</b><span>FC máxima${A.peakAll ? ' (min ' + mmss(A.peakAll.t) + ')' : ''}</span></div>
+    <div class="kpi"><b>${f0(A.stT[2] / tot * 100)} %</b><span>tiempo en estado ALTO</span></div>
+    <div class="kpi"><b>${A.reactions.filter(r => r.cat !== 'ambient' && r.resp).length}/${A.reactions.filter(r => r.cat !== 'ambient').length}</b><span>sustos con respuesta cardiaca</span></div>
+    <div class="kpi"><b>${A.hrvGame ? f1(A.hrvGame.rmssd) : '—'}</b><span>RMSSD en juego (ms)</span></div>
+    <div class="kpi"><b>${S.outcome === 'escapo' ? 'Escapó' : 'No escapó'}</b><span>resultado</span></div>
+  </div></section>
+  <section class="card"><h2>Frecuencia cardiaca durante la sesión</h2>${chartHR(S, A)}
+    <div class="legend"><span><i style="background:#2a7d57;opacity:.35"></i>estado bajo</span><span><i style="background:#c98400;opacity:.35"></i>estado medio</span><span><i style="background:#c4202f;opacity:.35"></i>estado alto</span>
+    ${Object.keys(A.byCat).map(k => `<span><i style="background:${CAT[k][1]}"></i>${CAT[k][0]}</span>`).join('')}</div></section>
+  <section class="card interp"><h2>Análisis e interpretación</h2>${interpretation(S, A)}</section>
+  <section class="card"><h2>Tiempo en cada estado de miedo</h2>
+    <div class="bar"><i style="width:${A.stT[0] / tot * 100}%;background:#2a7d57"></i><i style="width:${A.stT[1] / tot * 100}%;background:#c98400"></i><i style="width:${A.stT[2] / tot * 100}%;background:#c4202f"></i></div>
+    <div class="legend"><span>Bajo: ${f0(A.stT[0])} s (${f0(A.stT[0] / tot * 100)} %)</span><span>Medio: ${f0(A.stT[1])} s (${f0(A.stT[1] / tot * 100)} %)</span><span>Alto: ${f0(A.stT[2])} s (${f0(A.stT[2] / tot * 100)} %)</span></div>
+    ${stRows ? `<h3>Cambios de estado</h3><table><tr><th style="width:90px">Tiempo</th><th>Nuevo estado</th></tr>${stRows}</table>` : ''}</section>
+  <section class="card"><h2>Respuesta por tipo de estímulo</h2>
+    <table><tr><th>Estímulo</th><th class="n">Veces</th><th class="n">ΔFC media (lpm)</th><th class="n">ΔFC máx (lpm)</th><th class="n">Con respuesta</th><th class="n">Latencia media (s)</th></tr>${catRows || '<tr><td colspan="6" class="muted">Sin estímulos registrados después de la calibración.</td></tr>'}</table></section>
+  <section class="card"><h2>Reacción a cada susto</h2>
+    <table><tr><th class="n">Min</th><th>Estímulo</th><th class="n">FC antes</th><th class="n">FC pico</th><th class="n">Δ lpm</th><th class="n">Δ %</th><th class="n">Latencia</th><th class="n">Recuperación</th><th>Resp.</th></tr>${evRows || '<tr><td colspan="9" class="muted">Sin estímulos registrados.</td></tr>'}</table>
+    <p class="muted" style="font-size:12px;margin-top:8px">FC antes = media de los 5 s previos · FC pico = máximo en los 12 s siguientes · Latencia = tiempo hasta el pico · Recuperación = tiempo desde el pico hasta que la FC baja a menos del 30 % de la subida (máx. 40 s) · Resp. = subida ≥ 5 lpm o por encima de +10 % del reposo.</p></section>
+  <section class="card"><h2>Variabilidad de la frecuencia cardiaca (HRV)</h2>
+    <table><tr><th>Periodo</th><th class="n">Latidos</th><th class="n">RR medio (ms)</th><th class="n">FC media</th><th class="n">SDNN (ms)</th><th class="n">RMSSD (ms)</th><th class="n">pNN50 (%)</th></tr>
+    ${hrvRow('Reposo (calibración)', A.hrvBase)}${hrvRow('Todo el juego', A.hrvGame)}${hrvRow('Juego · estado bajo', A.hrvByState[0])}${hrvRow('Juego · estado medio', A.hrvByState[1])}${hrvRow('Juego · estado alto', A.hrvByState[2])}</table>
+    <h3>Tacograma (intervalos RR)</h3>${chartRR(A)}
+    <p class="muted" style="font-size:12px">${A.clean.length} de ${A.rawN} intervalos RR válidos. SDNN = desviación estándar de los RR (variabilidad global). RMSSD = raíz media de las diferencias sucesivas al cuadrado (actividad parasimpática/vagal de corto plazo). pNN50 = % de diferencias sucesivas mayores a 50 ms. Con menos de 1–2 min por periodo, estos valores son orientativos.</p></section>
+  <section class="card"><h2>Comportamiento en el juego</h2><div class="kpis">
+    <div class="kpi"><b>${A.cnt('screamer')}</b><span>screamers de la Enfermera</span></div>
+    <div class="kpi"><b>${A.cnt('techo_visto')}</b><span>veces que vio al Paciente</span></div>
+    <div class="kpi"><b>${A.cnt('techo_cuelga')}</b><span>veces que el Paciente bajó</span></div>
+    <div class="kpi"><b>${A.cnt('carnicero', 'te_vio')}</b><span>detecciones del Cirujano</span></div>
+    <div class="kpi"><b>${A.cnt('attack')}</b><span>capturas</span></div>
+    <div class="kpi"><b>${A.hideN}</b><span>veces escondido (${f0(A.hideT)} s)</span></div>
+    <div class="kpi"><b>${A.cnt('scare')}</b><span>sustos fijos activados (de 5)</span></div>
+    <div class="kpi"><b>${S.keys ?? 0}/1</b><span>tarjeta encontrada</span></div>
+  </div></section>
+  <section class="card"><h2>Metodología</h2><ol class="meth">
+    <li><b>Adquisición:</b> ECG de una derivación con AD8232; el ESP32 muestrea a 250 Hz, filtra (notch 60 Hz y pasabanda 0.5–40 Hz), detecta los picos R y calcula RR, FC (promedio de 4–5 latidos) y RMSSD; envía los datos por Wi-Fi (MQTT) al juego 4 veces por segundo.</li>
+    <li><b>Línea base:</b> media de la FC durante los primeros ${f0(A.bEnd)} s, con el jugador quieto (${f1(b)} lpm).</li>
+    <li><b>Estados de miedo:</b> la FC suavizada (últimos 5 latidos) se compara con la línea base. Medio ≥ +${f0((S.thresholds?.up?.[0] ?? .1) * 100)} %, alto ≥ +${f0((S.thresholds?.up?.[1] ?? .2) * 100)} %, con histéresis para bajar (${f0((S.thresholds?.down?.[0] ?? .07) * 100)} % / ${f0((S.thresholds?.down?.[1] ?? .17) * 100)} %), y cada cambio debe sostenerse ${S.thresholds?.persistS ?? 3} s para evitar falsos positivos.</li>
+    <li><b>Adaptación del juego:</b> el nivel de miedo (0.4 a 1.0) crece con la subida relativa de FC (máximo en +30 %) y controla niebla, luz, linterna, sonido del latido y frecuencia de los sustos.</li>
+    <li><b>Reacción a estímulos:</b> para cada susto registrado se compara la FC media de los 5 s previos con el máximo de los 12 s siguientes (ΔFC, latencia y tiempo de recuperación).</li>
+    <li><b>HRV:</b> se usan los intervalos RR entre 300 y 2000 ms y con un cambio menor a 25 % respecto al anterior (filtro de artefactos); se calculan SDNN, RMSSD y pNN50 por periodo.</li>
+    <li><b>Registro:</b> FC, estado y nivel cada 0.5 s; todos los intervalos RR; y cada evento del juego con su tiempo. Los datos crudos se pueden descargar en JSON o CSV.</li></ol></section>`;
+}
+
+function fill() { $('sessSel').innerHTML = SESS.length ? SESS.map((s, i) => `<option value="${i}">${esc(s.name)} · ${new Date(s.date).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}</option>`).join('') : '<option>Sin sesiones guardadas</option>'; }
+function addSession(S, show = true) { if (!S || !S.samples) return; const i = SESS.findIndex(x => x.id === S.id); if (i >= 0) SESS[i] = S; else SESS.unshift(S); fill(); if (show) { $('sessSel').value = String(SESS.indexOf(S) >= 0 ? SESS.indexOf(S) : 0); render(S); } }
+$('sessSel').addEventListener('change', e => { const s = SESS[+e.target.value]; if (s) render(s); });
+$('fileIn').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; try { addSession(JSON.parse(await f.text())); } catch (err) { alert('El archivo no es una sesión válida.'); } });
+$('csvBtn').addEventListener('click', () => { if (!CUR) return; const lines = ['tipo,t_s,fc_lpm,estado,nivel,ecg_real,escondido,rr_ms,evento,detalle'];
+  CUR.samples.forEach(([t, hr, st, lv, live, hid]) => lines.push(['muestra', t, hr, st, lv, live, hid, '', '', ''].join(',')));
+  CUR.rr.forEach(([t, rr, live]) => lines.push(['rr', t, '', '', '', live, '', rr, '', ''].join(',')));
+  CUR.events.forEach(e => lines.push(['evento', e.t, e.hr, e.state, '', '', '', '', e.type, '"' + String(e.detail || '').replace(/"/g, "'") + '"'].join(',')));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })); a.download = 'latido_' + CUR.name.replace(/\W+/g, '_') + '_' + CUR.id + '.csv'; a.click(); });
+let mq = null;
+$('mqttBtn').addEventListener('click', () => { let cfg = { broker: 'wss://broker.hivemq.com:8884/mqtt', topic: 'latidovr/equipo', user: '', pass: '' };
+  try { Object.assign(cfg, JSON.parse(localStorage.getItem('latidoEsp') || '{}')); } catch (e) {} const q = new URLSearchParams(location.search); for (const k of ['broker', 'topic', 'user', 'pass']) if (q.get(k)) cfg[k] = q.get(k);
+  if (mq) mq.end(true); const opt = { clientId: 'latidovr-reporte-' + Math.random().toString(16).slice(2, 10) }; if (cfg.user) { opt.username = cfg.user; opt.password = cfg.pass; }
+  $('mqttInfo').textContent = 'Conectando a ' + cfg.broker + ' …'; mq = mqtt.connect(cfg.broker, opt);
+  mq.on('connect', () => { mq.subscribe(cfg.topic + '/sesion'); $('mqttInfo').textContent = 'Escuchando ' + cfg.topic + '/sesion: aparecerá la última sesión enviada y cada sesión nueva al terminar.'; });
+  mq.on('message', (t, buf) => { try { const S = JSON.parse(buf.toString()); addSession(S); try { const all = JSON.parse(localStorage.getItem('latidoSesiones') || '[]').filter(x => x.id !== S.id); all.unshift(S); while (all.length > 8) all.pop(); localStorage.setItem('latidoSesiones', JSON.stringify(all)); } catch (e) {} } catch (e) {} });
+  mq.on('error', e => { $('mqttInfo').textContent = 'Error MQTT: ' + (e.message || e); }); });
+fill();
+const want = new URLSearchParams(location.search).get('id'); const first = want ? SESS.find(s => s.id === want) : SESS[0];
+if (first) { $('sessSel').value = String(SESS.indexOf(first)); render(first); }
+if (new URLSearchParams(location.search).get('mqtt') === '1') $('mqttBtn').click();
+</script>
+</body>
+</html>
