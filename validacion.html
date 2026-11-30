@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Validación de FC · Latido VR</title>
+<style>
+:root { --ink: #1b2420; --dim: #5b6a64; --line: #d8e0dc; --bg: #f6f8f7; --card: #fff; --acc: #0f7a43; --bad: #c4202f; --warn: #c98400; --mono: ui-monospace, Menlo, Consolas, monospace; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 980px; margin: 0 auto; padding: 22px 16px 60px; display: grid; gap: 16px; }
+.eyebrow { font: 700 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--acc); }
+h1 { margin: 4px 0 0; font-size: 26px; } h2 { margin: 0 0 10px; font-size: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; break-inside: avoid; }
+.live { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center; }
+@media (max-width: 640px) { .live { grid-template-columns: 1fr; } }
+.bpm { font: 700 76px/1 var(--mono); color: var(--acc); font-variant-numeric: tabular-nums; }
+.bpm small { font-size: 15px; color: var(--dim); margin-left: 4px; }
+.status { display: flex; align-items: center; gap: 8px; font: 600 12px var(--mono); color: var(--dim); margin-top: 6px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: #9aa6a1; } .dot[data-s="on"] { background: #1fb760; box-shadow: 0 0 8px #1fb760; } .dot[data-s="wait"] { background: var(--warn); } .dot[data-s="bad"] { background: var(--bad); }
+canvas { width: 100%; height: 110px; background: #04100a; border-radius: 4px; display: block; }
+.mini { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; font: 12px var(--mono); color: var(--dim); }
+.mini b { display: block; color: var(--ink); font-size: 17px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+label { display: grid; gap: 4px; color: var(--dim); font-size: 12px; }
+input, select { font: 16px var(--mono); color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 9px 10px; }
+input[type=number] { width: 130px; }
+button { font: 600 14px system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 10px 14px; cursor: pointer; }
+button.primary { background: var(--acc); color: #fff; border-color: var(--acc); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; }
+th { color: var(--dim); font-weight: 600; font-size: 12px; }
+td.n { font-family: var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.kpi { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; } .kpi b { display: block; font: 700 22px var(--mono); } .kpi span { color: var(--dim); font-size: 12px; }
+.verdict { padding: 10px 12px; border-radius: 6px; font-weight: 600; margin-top: 10px; }
+.verdict.ok { background: #e8f5ee; color: #0f5c34; } .verdict.mid { background: #fff5e0; color: #7a5200; } .verdict.bad { background: #fdecee; color: #8e1621; }
+.note { color: var(--dim); font-size: 12px; margin: 6px 0 0; }
+details summary { cursor: pointer; color: var(--dim); font-size: 13px; }
+.cfg { display: grid; gap: 8px; margin-top: 10px; } .cfg input { width: 100%; font-size: 13px; }
+svg text { font-family: system-ui, sans-serif; }
+@media print { body { background: #fff; } .noprint { display: none !important; } main { padding: 0; } }
+</style>
+</head>
+<body>
+<main>
+  <div><div class="eyebrow">Latido VR · Validación de laboratorio</div><h1>Frecuencia cardiaca: ESP32 frente a referencia</h1>
+    <p class="note">Recibe la FC del ESP32 en vivo (sin el juego). En cada lectura escribe la FC del aparato de referencia (oxímetro, reloj o pulso contado) y presiona «Registrar»: la página toma el promedio del ESP32 de los últimos 10 s y calcula el error.</p></div>
+
+  <section class="card">
+    <div class="live">
+      <div><div class="bpm"><span id="bpm">--</span><small>lpm</small></div><div class="status"><span class="dot" id="dot"></span><span id="state">desconectado</span></div></div>
+      <canvas id="ecg" width="1200" height="220" aria-label="Trazo de ECG del ESP32"></canvas>
+    </div>
+    <div class="mini"><div>Promedio 10 s<b id="avg10">—</b></div><div>RR<b id="rr">—</b></div><div>RMSSD<b id="rmssd">—</b></div><div>Electrodos<b id="el">—</b></div></div>
+    <details class="noprint"><summary>Conexión (servidor y canal)</summary>
+      <div class="cfg"><label>Servidor<input id="broker" spellcheck="false"></label><label>Canal<input id="topic" spellcheck="false"></label>
+        <div class="row"><input id="user" placeholder="usuario (opcional)" style="flex:1"><input id="pass" type="password" placeholder="contraseña (opcional)" style="flex:1"></div>
+        <div class="row"><button id="reconnect">Conectar</button></div></div></details>
+  </section>
+
+  <section class="card noprint">
+    <h2>Registrar una lectura</h2>
+    <div class="row">
+      <label>Persona<input id="who" placeholder="ej. Sujeto 1" style="width:160px;font-size:15px"></label>
+      <label>Condición<select id="cond"><option>Reposo</option><option>Después de ejercicio</option><option>Otra</option></select></label>
+      <label>Referencia<select id="refType"><option>Oxímetro</option><option>Reloj inteligente</option><option>Pulso contado</option></select></label>
+      <label>FC de referencia (lpm)<input type="number" id="ref" min="30" max="220" step="1" inputmode="numeric"></label>
+      <button class="primary" id="add">Registrar</button>
+    </div>
+    <p class="note" id="addNote">Espera a que el ESP32 lleve al menos 10 s estable antes de registrar.</p>
+  </section>
+
+  <section class="card">
+    <h2>Resultados</h2>
+    <div class="kpis">
+      <div class="kpi"><b id="kN">0</b><span>lecturas</span></div>
+      <div class="kpi"><b id="kMAE">—</b><span>error absoluto medio (lpm)</span></div>
+      <div class="kpi"><b id="kMAPE">—</b><span>error medio (%)</span></div>
+      <div class="kpi"><b id="kBias">—</b><span>sesgo (ESP32 − referencia)</span></div>
+      <div class="kpi"><b id="kMax">—</b><span>error máximo (lpm)</span></div>
+      <div class="kpi"><b id="kR">—</b><span>correlación (r)</span></div>
+    </div>
+    <div id="verdict"></div>
+    <div id="plots" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px"></div>
+    <table style="margin-top:12px"><thead><tr><th>#</th><th>Hora</th><th>Persona</th><th>Condición</th><th>Referencia</th><th class="n">ESP32</th><th class="n">Ref.</th><th class="n">Error</th><th class="n">Error %</th><th class="noprint"></th></tr></thead><tbody id="rows"></tbody></table>
+    <p class="note">Error = ESP32 − referencia. Criterio usado: un monitor de FC se considera exacto si el error está dentro de ±10 % o ±5 lpm, lo que sea mayor (criterio de la norma ANSI/AAMI EC13 para monitores cardiacos).</p>
+    <div class="row noprint" style="margin-top:10px"><button id="csv">Descargar CSV</button><button onclick="print()">Imprimir / PDF</button><button id="clear">Borrar todo</button></div>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const DEF = { broker: 'wss://broker.hivemq.com:8884/mqtt', topic: 'latidovr/equipo', user: '', pass: '' };
+let cfg = { ...DEF }; try { Object.assign(cfg, JSON.parse(localStorage.getItem('latidoEsp') || '{}')); } catch (e) {}
+const q = new URLSearchParams(location.search); for (const k of Object.keys(DEF)) if (q.get(k)) cfg[k] = q.get(k);
+for (const k of Object.keys(DEF)) $(k).value = cfg[k] || '';
+let READ = []; try { READ = JSON.parse(localStorage.getItem('latidoValidacion') || '[]'); } catch (e) {}
+const save = () => { try { localStorage.setItem('latidoValidacion', JSON.stringify(READ)); } catch (e) {} };
+const hist = []; let last = 0, electrodes = null, client = null, raw = [], lo = 0, hi = 1;
+function setState(t, s) { $('state').textContent = t; $('dot').dataset.s = s; }
+function connect() {
+  cfg = { broker: $('broker').value.trim() || DEF.broker, topic: $('topic').value.trim().replace(/\/+$/, '') || DEF.topic, user: $('user').value.trim(), pass: $('pass').value };
+  if (client) client.end(true); setState('conectando…', 'wait');
+  const opt = { clientId: 'latidovr-valid-' + Math.random().toString(16).slice(2, 10), reconnectPeriod: 2500, connectTimeout: 8000 }; if (cfg.user) { opt.username = cfg.user; opt.password = cfg.pass; }
+  client = mqtt.connect(cfg.broker, opt);
+  client.on('connect', () => { client.subscribe([cfg.topic + '/datos', cfg.topic + '/ecg']); setState('conectado · esperando al ESP32', 'wait'); });
+  client.on('error', e => setState('error: ' + (e.message || e), 'bad'));
+  client.on('message', (t, buf) => { let m; try { m = JSON.parse(buf.toString()); } catch (e) { return; }
+    if (t.endsWith('/ecg')) { if (Array.isArray(m.ecg)) { raw.push(...m.ecg.map(Number).filter(Number.isFinite)); if (raw.length > 300) raw.splice(0, raw.length - 300); } return; }
+    last = performance.now(); electrodes = m.electrodos !== false;
+    if (electrodes && +m.bpm > 25 && +m.bpm < 230) hist.push([last, +m.bpm]);
+    $('rr').textContent = m.rr ? Math.round(m.rr * 1000) + ' ms' : '—'; $('rmssd').textContent = m.rmssd ? Math.round(m.rmssd) + ' ms' : '—'; $('el').textContent = electrodes ? 'puestos' : 'SUELTOS';
+    $('bpm').textContent = electrodes && m.bpm ? Math.round(m.bpm) : '--'; });
+}
+$('reconnect').addEventListener('click', connect); connect();
+function avg10() { const now = performance.now(); while (hist.length && now - hist[0][0] > 10000) hist.shift(); return hist.length >= 8 ? hist.reduce((a, b) => a + b[1], 0) / hist.length : null; }
+// live loop: status + ECG trace
+const cv = $('ecg'), g = cv.getContext('2d'); let x = 0, ly = null, carry = 0, prev = performance.now();
+function loop(now) { const dt = (now - prev) / 1000; prev = now;
+  const fresh = now - last < 3000, a = avg10();
+  if (client && client.connected) { if (!last) setState('conectado · esperando al ESP32', 'wait'); else if (!fresh) setState('sin datos del ESP32', 'bad'); else if (!electrodes) setState('electrodos sueltos', 'bad'); else setState('ESP32 en vivo', 'on'); }
+  $('avg10').textContent = a ? a.toFixed(1) + ' lpm' : '—';
+  if (raw.length) { if (raw.length > 120) raw.splice(0, raw.length - 60); const mn = Math.min(...raw), mx = Math.max(...raw); lo += (mn - lo) * 0.05; hi += (mx - hi) * 0.05; if (hi - lo < 1) { lo = mn; hi = mx + 1; }
+    carry += dt * 100; let k = Math.min(Math.floor(carry), raw.length); carry -= k; if (carry > 3) carry = 0;
+    while (k-- > 0) { const v = raw.shift(), y = cv.height * 0.9 - (v - lo) / Math.max(1, hi - lo) * cv.height * 0.8;
+      for (let r = 0; r < 2; r++) { g.fillStyle = '#04100a'; g.fillRect(x, 0, 16, cv.height); if (ly !== null && x > 0) { g.strokeStyle = '#39ff88'; g.lineWidth = 2.4; g.beginPath(); g.moveTo(x - 1, ly); g.lineTo(x, y); g.stroke(); } ly = y; x = (x + 1) % cv.width; if (!x) ly = null; } } }
+  requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+// readings and statistics
+$('add').addEventListener('click', () => { const a = avg10(), ref = +$('ref').value;
+  if (!a) { $('addNote').textContent = 'Todavía no hay 10 s de datos del ESP32 con electrodos puestos.'; return; }
+  if (!(ref >= 30 && ref <= 220)) { $('addNote').textContent = 'Escribe la FC de referencia (30–220 lpm).'; return; }
+  READ.push({ t: new Date().toISOString(), who: $('who').value.trim() || '—', cond: $('cond').value, refType: $('refType').value, esp: +a.toFixed(1), ref });
+  save(); $('ref').value = ''; $('addNote').textContent = 'Lectura ' + READ.length + ' registrada: ESP32 ' + a.toFixed(1) + ' lpm frente a ' + ref + ' lpm.'; render(); });
+$('clear').addEventListener('click', () => { if (confirm('¿Borrar todas las lecturas?')) { READ = []; save(); render(); } });
+$('csv').addEventListener('click', () => { const L = ['n,fecha,persona,condicion,referencia,fc_esp32,fc_referencia,error_lpm,error_pct'];
+  READ.forEach((r, i) => L.push([i + 1, r.t, '"' + r.who + '"', r.cond, r.refType, r.esp, r.ref, (r.esp - r.ref).toFixed(1), ((r.esp - r.ref) / r.ref * 100).toFixed(1)].join(',')));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([L.join('\n')], { type: 'text/csv' })); a.download = 'validacion_fc_esp32.csv'; a.click(); });
+function scatter(pts, W, H, xl, yl, ident, zero, extra = '') {
+  const L = 44, R = 10, T = 10, B = 30, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  if (ident) { x0 = y0 = Math.min(x0, y0) - 5; x1 = y1 = Math.max(x1, y1) + 5; } else { x0 -= 3; x1 += 3; const m = Math.max(Math.abs(y0), Math.abs(y1), 6) + 2; y0 = -m; y1 = m; }
+  const X = v => L + (W - L - R) * (v - x0) / (x1 - x0), Y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+  let s = `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="#fafcfb" stroke="#e3e8e6"/>`;
+  if (ident) s += `<line x1="${X(x0)}" y1="${Y(x0)}" x2="${X(x1)}" y2="${Y(x1)}" stroke="#9aa6a1" stroke-dasharray="4 4"/>`;
+  if (zero) s += `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="#9aa6a1"/>` + extra.replace(/YY\(([-\d.]+)\)/g, (m, v) => Y(+v).toFixed(1));
+  s += pts.map(p => `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="4.5" fill="#0f7a43" opacity=".85"/>`).join('');
+  s += `<text x="${(L + W - R) / 2}" y="${H - 6}" font-size="11" fill="#5b6a64" text-anchor="middle">${xl}</text><text x="12" y="${(T + H - B) / 2}" font-size="11" fill="#5b6a64" text-anchor="middle" transform="rotate(-90 12 ${(T + H - B) / 2})">${yl}</text>`;
+  s += `<text x="${L - 4}" y="${Y(y1) + 10}" font-size="10" fill="#5b6a64" text-anchor="end">${Math.round(y1)}</text><text x="${L - 4}" y="${Y(y0)}" font-size="10" fill="#5b6a64" text-anchor="end">${Math.round(y0)}</text>`;
+  s += `<text x="${X(x0)}" y="${H - B + 12}" font-size="10" fill="#5b6a64">${Math.round(x0)}</text><text x="${X(x1)}" y="${H - B + 12}" font-size="10" fill="#5b6a64" text-anchor="end">${Math.round(x1)}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%">${s}</svg>`; }
+function render() {
+  $('rows').innerHTML = READ.map((r, i) => { const e = r.esp - r.ref, p = e / r.ref * 100, ok = Math.abs(e) <= Math.max(5, r.ref * 0.1);
+    return `<tr><td>${i + 1}</td><td>${new Date(r.t).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}</td><td>${r.who}</td><td>${r.cond}</td><td>${r.refType}</td><td class="n">${r.esp.toFixed(1)}</td><td class="n">${r.ref}</td><td class="n" style="color:${ok ? 'inherit' : '#c4202f'}">${e >= 0 ? '+' : ''}${e.toFixed(1)}</td><td class="n">${p >= 0 ? '+' : ''}${p.toFixed(1)} %</td><td class="noprint"><button data-i="${i}" style="padding:2px 8px">×</button></td></tr>`; }).join('');
+  $('rows').querySelectorAll('button').forEach(b => b.onclick = () => { READ.splice(+b.dataset.i, 1); save(); render(); });
+  const n = READ.length; $('kN').textContent = n;
+  if (!n) { for (const k of ['kMAE', 'kMAPE', 'kBias', 'kMax', 'kR']) $(k).textContent = '—'; $('verdict').innerHTML = ''; $('plots').innerHTML = ''; return; }
+  const e = READ.map(r => r.esp - r.ref), ae = e.map(Math.abs), pe = READ.map(r => Math.abs(r.esp - r.ref) / r.ref * 100);
+  const mean = a => a.reduce((x, y) => x + y, 0) / a.length, bias = mean(e), sdv = n > 1 ? Math.sqrt(e.reduce((s, v) => s + (v - bias) ** 2, 0) / (n - 1)) : 0;
+  const xs = READ.map(r => r.ref), ys = READ.map(r => r.esp), mx = mean(xs), my = mean(ys);
+  const r = n > 2 ? xs.reduce((s, v, i) => s + (v - mx) * (ys[i] - my), 0) / Math.sqrt(xs.reduce((s, v) => s + (v - mx) ** 2, 0) * ys.reduce((s, v) => s + (v - my) ** 2, 0)) : NaN;
+  const mae = mean(ae), mape = mean(pe), within = READ.filter(r => Math.abs(r.esp - r.ref) <= Math.max(5, r.ref * 0.1)).length;
+  $('kMAE').textContent = '±' + mae.toFixed(1); $('kMAPE').textContent = mape.toFixed(1) + ' %'; $('kBias').textContent = (bias >= 0 ? '+' : '') + bias.toFixed(1); $('kMax').textContent = Math.max(...ae).toFixed(1); $('kR').textContent = isFinite(r) ? r.toFixed(3) : '—';
+  const cls = within === n ? 'ok' : within / n >= 0.8 ? 'mid' : 'bad';
+  $('verdict').innerHTML = `<div class="verdict ${cls}">${within} de ${n} lecturas (${Math.round(within / n * 100)} %) dentro del criterio de exactitud (±5 lpm o ±10 %). Error absoluto medio de ±${mae.toFixed(1)} lpm (${mape.toFixed(1)} %), sesgo de ${(bias >= 0 ? '+' : '') + bias.toFixed(1)} lpm${n > 1 ? ' y límites de concordancia de Bland-Altman de ' + (bias - 1.96 * sdv).toFixed(1) + ' a ' + (bias + 1.96 * sdv).toFixed(1) + ' lpm' : ''}.</div>`;
+  if (n >= 2) { const ba = READ.map(rr => [(rr.esp + rr.ref) / 2, rr.esp - rr.ref]);
+    const lines = `<line x1="44" x2="410" y1="YY(${bias.toFixed(2)})" y2="YY(${bias.toFixed(2)})" stroke="#0f7a43"/><line x1="44" x2="410" y1="YY(${(bias + 1.96 * sdv).toFixed(2)})" y2="YY(${(bias + 1.96 * sdv).toFixed(2)})" stroke="#c98400" stroke-dasharray="5 4"/><line x1="44" x2="410" y1="YY(${(bias - 1.96 * sdv).toFixed(2)})" y2="YY(${(bias - 1.96 * sdv).toFixed(2)})" stroke="#c98400" stroke-dasharray="5 4"/>`;
+    $('plots').innerHTML = `<div><h2 style="font-size:13px">ESP32 frente a referencia</h2>${scatter(READ.map(rr => [rr.ref, rr.esp]), 420, 260, 'FC referencia (lpm)', 'FC ESP32 (lpm)', true, false)}</div>
+      <div><h2 style="font-size:13px">Bland-Altman (diferencia frente a promedio)</h2>${scatter(ba, 420, 260, 'Promedio de ambos (lpm)', 'ESP32 − referencia (lpm)', false, true, lines)}</div>`; }
+  else $('plots').innerHTML = ''; }
+render();
+</script>
+</body>
+</html>
