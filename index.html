@@ -1505,20 +1505,26 @@ async function espConnect() {
     const opt = { clientId: 'latidovr-juego-' + Math.random().toString(16).slice(2, 10), reconnectPeriod: 2500, connectTimeout: 8000, clean: true };
     if (ESP.cfg.user) { opt.username = ESP.cfg.user; opt.password = ESP.cfg.pass; }
     const c = mqtt.connect(ESP.cfg.broker, opt); ESP.client = c;
-    c.on('connect', () => { ESP.connected = true; ESP.err = ''; c.subscribe([ESP.cfg.topic + '/datos', ESP.cfg.topic + '/ecg']); logEvent('esp', 'conectado'); });
+    c.on('connect', () => { ESP.connected = true; ESP.err = ''; c.subscribe([ESP.cfg.topic + '/#', ESP.cfg.topic]); logEvent('esp', 'conectado'); });
     c.on('close', () => { ESP.connected = false; });
     c.on('error', e => { ESP.err = e && e.message ? e.message : 'error de conexión'; });
     c.on('message', (topic, buf) => espMessage(topic, buf.toString()));
   } catch (e) { ESP.err = 'no se pudo cargar la librería MQTT'; } }
 function espDisconnect() { if (ESP.client) ESP.client.end(true); ESP.client = null; ESP.connected = false; ESP.mode = 'sim'; espSaveCfg(); }
-function espMessage(topic, txt) { let m; try { m = JSON.parse(txt); } catch (e) { return; } const t = nowS();
-  if (topic.endsWith('/ecg')) { if (Array.isArray(m.ecg)) { for (const v of m.ecg) if (Number.isFinite(+v)) ESP.raw.push(+v); if (ESP.raw.length > 600) ESP.raw.splice(0, ESP.raw.length - 600); ESP.lastRaw = t; } return; }
+function espMessage(topic, txt) {    // tolerant: accepts the agreed JSON, other key names, or a plain number (the BPM)
+  if (topic.endsWith('/sesion')) return; const t = nowS(); ESP.lastTxt = String(txt).slice(0, 90); let m;
+  try { m = JSON.parse(txt); } catch (e) { m = Number.isFinite(parseFloat(txt)) ? { bpm: parseFloat(txt) } : null; } if (m === null) return;
+  if (typeof m === 'number') m = { bpm: m };
+  if (topic.endsWith('/ecg') || Array.isArray(m.ecg)) { if (Array.isArray(m.ecg)) { for (const v of m.ecg) if (Number.isFinite(+v)) ESP.raw.push(+v); if (ESP.raw.length > 600) ESP.raw.splice(0, ESP.raw.length - 600); ESP.lastRaw = t; } if (topic.endsWith('/ecg')) return; }
+  const pick = (...k) => { for (const x of k) if (m[x] !== undefined && m[x] !== null && m[x] !== '') return m[x]; };
+  const bpm = +pick('bpm', 'BPM', 'hr', 'HR', 'fc', 'FC', 'heartRate', 'pulso', 'frecuencia'); if (!(bpm > 25 && bpm < 230) && pick('bpm', 'BPM', 'hr', 'HR', 'fc', 'FC', 'heartRate', 'pulso', 'frecuencia') === undefined) return;
   ESP.lastMsg = t; ESP.msgs++;
-  if (typeof m.electrodos === 'boolean') ESP.electrodes = m.electrodos;
-  if (+m.bpm > 25 && +m.bpm < 230) ESP.bpm = +m.bpm;
-  if (+m.rr > 0.25 && +m.rr < 2.5) ESP.rr = +m.rr;
-  if (m.rmssd != null && Number.isFinite(+m.rmssd)) ESP.rmssd = +m.rmssd;
-  ESP.pendingBeats = Math.min(4, ESP.pendingBeats + Math.max(0, Math.min(3, m.latido | 0))); }
+  const el = pick('electrodos', 'electrodes', 'contacto'), lo = pick('lo', 'leadOff', 'leadoff');
+  ESP.electrodes = el !== undefined ? !(el === false || el === 0 || el === '0' || el === 'false') : lo !== undefined ? !(lo === true || lo === 1 || lo === '1' || lo === 'true') : true;
+  if (bpm > 25 && bpm < 230) ESP.bpm = bpm;
+  let rr = +pick('rr', 'RR', 'ibi', 'IBI'); if (rr > 3) rr /= 1000; if (rr > 0.25 && rr < 2.5) ESP.rr = rr;
+  const hv = +pick('rmssd', 'RMSSD', 'hrv', 'HRV'); if (Number.isFinite(hv) && hv > 0) ESP.rmssd = hv;
+  const lb = pick('latido', 'beat', 'beats', 'latidos'); if (lb !== undefined) { ESP.lastBeatField = t; ESP.pendingBeats = Math.min(4, ESP.pendingBeats + Math.max(0, Math.min(3, (lb === true ? 1 : +lb) | 0))); } }
 function espLive() { return ESP.mode === 'esp' && ESP.connected && ESP.electrodes && ESP.bpm !== null && nowS() - ESP.lastMsg < 3; }
 let espUiNext = 0;
 function espStatusTick() {
@@ -1536,7 +1542,7 @@ function espStatusTick() {
     else { txt = 'sin datos del ESP32 → simulada'; st = 'bad'; } }
   $('srcState').textContent = txt; $('srcDot').dataset.s = st;
   $('monTitle').textContent = 'Monitor ECG · ' + (live ? 'ESP32 en vivo' : 'simulado');
-  $('espInfo').textContent = ESP.mode === 'esp' && ESP.msgs ? ESP.msgs + ' mensajes' : '';
+  $('espInfo').textContent = ESP.mode === 'esp' ? (ESP.msgs ? ESP.msgs + ' mensajes · último: ' : '') + (ESP.lastTxt || 'sin mensajes en ' + ESP.cfg.topic + '/…') : '';
   $('espBtn').textContent = ESP.mode === 'esp' ? 'Desconectar' : 'Conectar';
   $('hrSlider').disabled = live; }
 (function espUi() {
@@ -1553,6 +1559,7 @@ function stepHeart(dt) {
   sim.t += dt; sim.spike *= Math.exp(-dt / 9); espStatusTick();
   if (espLive()) {             // real heart: every beat the ESP32 detected is a beat here
     sim.hr += (ESP.bpm - sim.hr) * Math.min(1, dt * 4); sim.rest = Math.round(ESP.bpm); sim.spike = 0; sim.phase = 0;
+    if (!(nowS() - (ESP.lastBeatField || -99) < 5)) { ESP.synPhase = (ESP.synPhase || 0) + ESP.bpm / 60 * dt; if (ESP.synPhase >= 1) { ESP.synPhase -= 1; ESP.pendingBeats++; } }   // no 'latido' field: beat at the reported rate
     while (ESP.pendingBeats > 0) { ESP.pendingBeats--; const rr = ESP.rr || 60 / ESP.bpm; lastBeatT = sim.t; sim.beats.push(sim.t); if (sim.beats.length > 6) sim.beats.shift(); monitorBeep(); onBeat(rr); }
     if (ESP.rmssd !== null) $('rmssdVal').textContent = Math.round(ESP.rmssd) + ' ms';
   } else {
