@@ -91,6 +91,15 @@ const SCARE_NAMES = { S1: 'S1 · camilla', S2: 'S2 · silla de ruedas', S3: 'S3 
 
 function analyse(S) {
   const sm = S.samples.map(([t, hr, st, lv, live, hid]) => ({ t, hr, st, lv, live, hid })), dur = S.durationS || (sm.length ? sm.at(-1).t : 0);
+  // artifact filter: a sudden RISE of more than 25 lpm in under ~1 s is not physiological (double-counted beats, loose electrode).
+  // The segment stays marked until the signal comes back near the last good value; it is replaced by a straight line between good values.
+  let lastGood = null, lastT = null, artS = 0; const segs = [];
+  for (const p of sm) { const bad = p.hr < 35 || p.hr > 210 || (lastGood !== null && (artS ? Math.abs(p.hr - lastGood) > 25 : p.hr - lastGood > 25 && p.t - lastT <= 1.1));
+    if (bad && !(artS && p.t - artS > 90)) { p.art = true; if (!artS) { artS = p.t; segs.push({ a: lastT ?? p.t, b: p.t }); } segs.at(-1).b = p.t; }
+    else { artS = 0; lastGood = p.hr; lastT = p.t; } }
+  for (let i = 0; i < sm.length; i++) if (sm[i].art) { let j = i; while (j < sm.length && sm[j].art) j++; const a = sm[i - 1], b = sm[j];
+    for (let k = i; k < j; k++) { sm[k].raw = sm[k].hr; sm[k].hr = a && b ? a.hr + (b.hr - a.hr) * (sm[k].t - a.t) / (b.t - a.t) : (a || b || { hr: S.baseline || 75 }).hr; } i = j; }
+  const artT = segs.reduce((x, g) => x + (g.b - g.a), 0);
   const base = S.baseline, bEnd = Math.min(dur, S.baselineDur || 20);
   const hrAt = (a, b) => sm.filter(p => p.t >= a && p.t <= b).map(p => p.hr);
   const game = sm.filter(p => p.t > bEnd), gameHr = game.map(p => p.hr);
@@ -116,7 +125,7 @@ function analyse(S) {
   const cnt = (type, det) => S.events.filter(e => e.type === type && (det == null || e.detail === det)).length;
   const hideN = cnt('hide'), hideT = (() => { let t = 0; for (let i = 1; i < sm.length; i++) if (sm[i].hid) t += sm[i].t - sm[i - 1].t; return t; })();
   const peakAll = sm.length ? sm.reduce((a, b) => b.hr > a.hr ? b : a) : null;
-  return { sm, dur, base, bEnd, gameHr, stT, livePct: sm.length ? liveN / sm.length * 100 : 0, clean, rawN: rrAll.length, hrvBase, hrvGame, hrvByState, reactions, byCat, states, cnt, hideN, hideT, peakAll };
+  return { segs, artT, sm, dur, base, bEnd, gameHr, stT, livePct: sm.length ? liveN / sm.length * 100 : 0, clean, rawN: rrAll.length, hrvBase, hrvGame, hrvByState, reactions, byCat, states, cnt, hideN, hideT, peakAll };
 }
 
 function chartHR(S, A) {
@@ -131,6 +140,7 @@ function chartHR(S, A) {
   const step = tMax > 600 ? 120 : tMax > 240 ? 60 : 30; for (let t = 0; t <= tMax; t += step) g += `<text x="${x(t)}" y="${H - B + 14}" font-size="10" fill="#5b6a64" text-anchor="middle">${mmss(t)}</text>`;
   if (A.base) for (const [k, c, lab] of [[1, '#2a7d57', 'baseline'], [1.1, '#c98400', '+10 %'], [1.2, '#c4202f', '+20 %']]) g += `<line x1="${L}" x2="${W - R}" y1="${y(A.base * k)}" y2="${y(A.base * k)}" stroke="${c}" stroke-dasharray="${k === 1 ? '0' : '5 4'}" stroke-width="1"/><text x="${W - R - 2}" y="${y(A.base * k) - 3}" font-size="10" fill="${c}" text-anchor="end">${lab} (${f0(A.base * k)})</text>`;
   for (const r of A.reactions) { const c = CAT[r.cat][1]; g += `<line x1="${x(r.t)}" x2="${x(r.t)}" y1="${T}" y2="${H - B}" stroke="${c}" stroke-width="1" opacity=".55"/><circle cx="${x(r.t)}" cy="${T + 4}" r="3.5" fill="${c}"><title>${esc(r.label)} · ${mmss(r.t)} · +${f1(r.d)} lpm</title></circle>`; }
+  for (const sg of A.segs) g += `<rect x="${x(sg.a).toFixed(1)}" y="${T}" width="${Math.max(2, x(sg.b) - x(sg.a)).toFixed(1)}" height="${H - T - B}" fill="#8a8f8c" opacity=".22"/><text x="${((x(sg.a) + x(sg.b)) / 2).toFixed(1)}" y="${H - B - 6}" font-size="9" fill="#5b6a64" text-anchor="middle">artefacto</text>`;
   g += `<polyline fill="none" stroke="#0f7a43" stroke-width="1.8" points="${sm.map(p => x(p.t).toFixed(1) + ',' + y(p.hr).toFixed(1)).join(' ')}"/>`;
   g += `<text x="12" y="${T + (H - T - B) / 2}" font-size="10" fill="#5b6a64" transform="rotate(-90 12 ${T + (H - T - B) / 2})" text-anchor="middle">FC (lpm)</text>`;
   return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Frecuencia cardiaca durante la sesión">${g}</svg></div>`; }
@@ -166,6 +176,7 @@ function render(S) {
   const tot = A.stT[0] + A.stT[1] + A.stT[2] || 1, b = A.base;
   const warn = [];
   if (S.source !== 'esp32' || A.livePct < 50) warn.push(`La señal fue real solo el ${f0(A.livePct)} % del tiempo${S.source !== 'esp32' ? ' (sesión en modo simulado)' : ''}. Las métricas de variabilidad solo son válidas con ECG real.`);
+  if (A.artT > 0) warn.push(`Se eliminaron ${f0(A.artT)} s de frecuencia cardiaca con artefacto (subida de más de 25 lpm en menos de 1 s, típico de latidos contados doble o de un electrodo suelto). En la gráfica aparecen en gris; para los cálculos se sustituyeron por una línea recta entre los valores válidos. El estado de miedo que el juego registró en esos segundos sí se basó en la señal con artefacto.`);
   if (A.rawN && A.clean.length / A.rawN < 0.85) warn.push(`Se descartaron ${f0((1 - A.clean.length / A.rawN) * 100)} % de los intervalos RR por artefacto (fuera de 300–2000 ms o cambio > 25 %). Revisa los electrodos.`);
   const hrvRow = (lab, h) => `<tr><td>${lab}</td><td class="n">${h ? h.n : '—'}</td><td class="n">${h ? f0(h.meanRR) : '—'}</td><td class="n">${h ? f1(h.meanHR) : '—'}</td><td class="n">${h ? f1(h.sdnn) : '—'}</td><td class="n">${h ? f1(h.rmssd) : '—'}</td><td class="n">${h ? f1(h.pnn50) : '—'}</td></tr>`;
   const catRows = Object.entries(A.byCat).sort((a, c) => mean(c[1].map(r => r.d)) - mean(a[1].map(r => r.d))).map(([k, v]) => `<tr><td><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${CAT[k][1]};margin-right:6px"></i>${CAT[k][0]}</td><td class="n">${v.length}</td><td class="n">+${f1(mean(v.map(r => r.d)))}</td><td class="n">+${f1(Math.max(...v.map(r => r.d)))}</td><td class="n">${f0(v.filter(r => r.resp).length / v.length * 100)} %</td><td class="n">${f1(mean(v.map(r => r.lat)))}</td></tr>`).join('');
@@ -218,6 +229,7 @@ function render(S) {
     <li><b>Estados de miedo:</b> la FC suavizada (últimos 5 latidos) se compara con la línea base. Medio ≥ +${f0((S.thresholds?.up?.[0] ?? .1) * 100)} %, alto ≥ +${f0((S.thresholds?.up?.[1] ?? .2) * 100)} %, con histéresis para bajar (${f0((S.thresholds?.down?.[0] ?? .07) * 100)} % / ${f0((S.thresholds?.down?.[1] ?? .17) * 100)} %), y cada cambio debe sostenerse ${S.thresholds?.persistS ?? 3} s para evitar falsos positivos.</li>
     <li><b>Adaptación del juego:</b> el nivel de miedo (0.4 a 1.0) crece con la subida relativa de FC (máximo en +30 %) y controla niebla, luz, linterna, sonido del latido y frecuencia de los sustos.</li>
     <li><b>Reacción a estímulos:</b> para cada susto registrado se compara la FC media de los 5 s previos con el máximo de los 12 s siguientes (ΔFC, latencia y tiempo de recuperación).</li>
+    <li><b>Artefactos de FC:</b> si la frecuencia sube más de 25 lpm en menos de 1 s, o queda fuera de 35–210 lpm, ese tramo se marca como artefacto hasta que la señal vuelve cerca del último valor válido; se sustituye por interpolación lineal y no cuenta para máximos ni reacciones.</li>
     <li><b>HRV:</b> se usan los intervalos RR entre 300 y 2000 ms y con un cambio menor a 25 % respecto al anterior (filtro de artefactos); se calculan SDNN, RMSSD y pNN50 por periodo.</li>
     <li><b>Registro:</b> FC, estado y nivel cada 0.5 s; todos los intervalos RR; y cada evento del juego con su tiempo. Los datos crudos se pueden descargar en JSON o CSV.</li></ol></section>`;
 }
