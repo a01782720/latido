@@ -950,14 +950,14 @@ function animCirujano(mode, dt) {
   KM.mixer.update(dt * ts); KM.holder.updateMatrixWorld(true);
   if (moving) for (const b of KM.legBones) { qA.copy(b.quaternion); b.quaternion.slerpQuaternions(KM.rest.get(b), qA, amp); }   // longer strides when it hurries
   const B = KM.bones, k = Math.min(1, dt * 8);
-  KM.lean = (KM.lean || 0) + ((attack ? 0.65 : run ? 0.38 : mode === 'alert' ? -0.12 : 0) - (KM.lean || 0)) * k;
+  KM.lean = (KM.lean || 0) + ((attack ? 0.22 : run ? 0.38 : mode === 'alert' ? -0.12 : 0) - (KM.lean || 0)) * k;
   boneRot(B.Spine1, AX, KM.lean * 0.6); boneRot(B.Spine2, AX, KM.lean * 0.4); KM.holder.updateMatrixWorld(true);
   KM.arm = (KM.arm || 0) + ((attack ? -1.5 : mode === 'alert' ? -0.5 : run ? -0.35 : 0) - (KM.arm || 0)) * Math.min(1, dt * (attack ? 14 : 6));
   boneRot(B.LeftArm, AX, KM.arm); boneRot(B.RightArm, AX, KM.arm * 1.15); boneRot(B.RightForeArm, AX, attack ? -0.5 : 0);
   // head: scans the corridor while patrolling or searching, snaps to you when it hears or sees you
   const scan = mode === 'look' ? Math.sin(t * 1.6) * 0.8 : moving && !run ? Math.sin(t * 0.7) * 0.3 : 0;
   KM.scan = (KM.scan || 0) + (scan - (KM.scan || 0)) * Math.min(1, dt * 5); KM.holder.updateMatrixWorld(true);
-  boneRot(B.Head, AY, KM.scan); boneRot(B.Head, AZ, mode === 'alert' ? 0.35 : Math.sin(t * 0.9) * 0.05); boneRot(B.Head, AX, -KM.lean * 0.5);
+  boneRot(B.Head, AY, KM.scan); boneRot(B.Head, AZ, mode === 'alert' ? 0.35 : Math.sin(t * 0.9) * 0.05); boneRot(B.Head, AX, -KM.lean * (attack ? 2.2 : 0.5));
 }
 function loadCirujano(urls = ['cirujano.glb', 'https://a01782720.github.io/latido/cirujano.glb']) {    // next to the page; else from the GitHub Pages copy
   if (!urls.length) return; try { new GLTFLoader().load(urls[0], g => { try { setupCirujano(g); } catch (e) { console.warn('cirujano', e); KM.ready = false; } }, undefined, () => loadCirujano(urls.slice(1))); } catch (e) { console.warn(e); } }
@@ -1715,8 +1715,8 @@ function damaPlace(mode) { const h = getHead();
   if (mode === 'ahead' || mode === 'front') { const { f, d } = freeAhead(); const k = Math.min(mode === 'front' ? 2.4 : rand(3.0, 5.2), d); if (k < 1.8) return null; return { x: h.x + f.x * k, z: h.z + f.z * k }; }
   if (mode === 'corner') { const sp = cornerSpot(2.4, 6); return sp ? { x: sp.c.x, z: sp.c.z } : null; }
   if (mode === 'behind') return spotBehind([2.4, 1.9], true);
-  if (mode === 'pop') { const { f, d } = freeAhead(); if (d < 1.05) return null; const k = Math.min(rand(1.5, 2.0), d); return { x: getHead().x + f.x * k, z: getHead().z + f.z * k }; }
-  if (mode === 'turn') return spotBehind([1.8, 1.6], true);
+  if (mode === 'pop') { const { f, d } = freeAhead(); if (d < 2.4) return null; const k = Math.min(rand(2.6, 3.4), d); return { x: getHead().x + f.x * k, z: getHead().z + f.z * k }; }
+  if (mode === 'turn') return spotBehind([2.4, 2.0], true);
   return null; }
 function startScream(mode, static_ = 0) { if (DAMA.state !== 'off') return false; const p = damaPlace(mode); if (!p) return false;
   const quick = mode === 'pop' || mode === 'turn' || mode === 'front';
@@ -1737,21 +1737,21 @@ function damaStep(dt) {
   if (DAMA.state === 'stand') { faceTo(DAMA.g, h); if (seen) DS.seenT += dt;
     if (DS.mode === 'turn' && !seen && sim.t - DS.born > 3.5) { const q = damaPlace('pop') || damaPlace('front');
       if (q) { p.set(q.x, 0, q.z); faceTo(DAMA.g, h); DS.mode = 'pop'; blackoutUntil = sim.t + 0.12; flickerUntil = sim.t + 0.35; DS.seenT = 1; } }
-    if (DS.mode === 'pop' || DS.seenT > DS.trigAt || (seen && d < 2.2)) { DAMA.state = 'pre'; DAMA.mode = 'rise'; DS.until = sim.t + (DS.quick ? rand(0.12, 0.22) : rand(0.55, 1.15)); if (DS.quick) DAMA.mode = 'scream'; silence(DS.until - sim.t + 1.4); logEvent('dama_vista'); }
+    if (DS.mode === 'pop' || DS.seenT > DS.trigAt || (seen && d < 2.2)) { DAMA.state = 'pre'; DAMA.mode = 'rise'; DS.until = sim.t + (DS.quick ? rand(0.4, 0.6) : rand(0.55, 1.15)); if (DS.quick) { DAMA.mode = 'scream'; sfxBreath(at(p.x, 1.6, p.z), 1); } silence(DS.until - sim.t + 1.4); logEvent('dama_vista'); }
     else if (d < 1.3) { DAMA.state = 'pre'; DS.until = sim.t + 0.15; }
     else if (sim.t > DS.until) endDama('no_la_viste');
     return; }
   if (DAMA.state === 'pre') { faceTo(DAMA.g, h);
     if (sim.t > DS.until) { DAMA.state = 'scream'; DAMA.mode = 'scream'; DS.t0 = sim.t; DS.until = sim.t + 0.9; DS.from = p.clone();
-      const ux = (h.x - p.x) / (d || 1), uz = (h.z - p.z) / (d || 1), stop = Math.min(0.82, d); DS.to = { x: h.x - ux * stop, z: h.z - uz * stop };
+      const ux = (h.x - p.x) / (d || 1), uz = (h.z - p.z) / (d || 1), stop = Math.min(1.0, d); DS.to = { x: h.x - ux * stop, z: h.z - uz * stop };
       sfxStinger(); sfxScreamer(); flashRed(0.75); buzzAll(1, 650); heartReact(24); logEvent('screamer', DS.mode); }
     return; }
   if ((DAMA.state === 'pre' || DAMA.state === 'scream') && DAMA.rig.model && DAMA.mode === 'scream') {
-    DAMA.rig.headG.getWorldPosition(tmpHead); const want = clamp((DAMA.lift || 0) + (h.y + 0.07 - tmpHead.y), -0.7, 0.35);
+    DAMA.rig.headG.getWorldPosition(tmpHead); const want = clamp((DAMA.lift || 0) + (h.y + 0.07 - tmpHead.y), -0.7, 0.35) * clamp((2.2 - d) / 1.0, 0, 1);
     DAMA.lift = (DAMA.lift || 0) + (want - (DAMA.lift || 0)) * Math.min(1, dt * 25); p.y = DAMA.lift; }
   if (DAMA.state === 'scream') { const e = sim.t - DS.t0;
     setMorph(DAMA.rig, DS.quick || !(e < 0.17 && Math.floor(e / 0.045) % 2 === 1));      // slow ones flicker between the calm and the horror face; quick ones stay horror
-    const k = clamp(e / 0.12, 0, 1); p.x = lerp(DS.from.x, DS.to.x, k); p.z = lerp(DS.from.z, DS.to.z, k); faceTo(DAMA.g, h);
+    const k = clamp(e / 0.2, 0, 1); p.x = lerp(DS.from.x, DS.to.x, k); p.z = lerp(DS.from.z, DS.to.z, k); faceTo(DAMA.g, h);
     if (e > 0.45) flickerUntil = sim.t + 0.1;
     if (sim.t > DS.until) { blackoutUntil = sim.t + 0.45; endDama('screamer'); } }
 }
@@ -1822,18 +1822,22 @@ function canSee() { if (hidden) return false; const h = getHead(), p = K.g.posit
   if (d > 10 || !los(p, h)) return false; if (d < 1.7) return true;
   return (dx * Math.sin(K.g.rotation.y) + dz * Math.cos(K.g.rotation.y)) / d > 0.57; }      // ~110° field of view
 function startHunt() { if (K.state !== 'off') return false; const dist = bfs(playerCell());
-  const cand = [...dist].filter(([k, v]) => v >= 6).map(([k]) => k.split(',').map(Number)).filter(([c, r]) => !'EDL'.includes(MAP[r][c]) && !inView({ x: cx(c), y: 1.5, z: cz(r) }, 0.3));
+  const cand = [...dist].filter(([k, v]) => v >= 4 && v <= 8).map(([k]) => k.split(',').map(Number)).filter(([c, r]) => !'EDL'.includes(MAP[r][c]) && !inView({ x: cx(c), y: 1.5, z: cz(r) }, 0.3));
   if (!cand.length) return false; const [c, r] = cand[Math.floor(Math.random() * cand.length)];
   K.g.position.set(cx(c), 0, cz(r)); K.g.rotation.y = rand(0, 6.28); K.g.visible = true; K.state = 'patrol'; K.mode = 'walk'; K.detect = 0;
-  Object.assign(KC, { t0: sim.t, until: sim.t + rand(55, 80), path: [], pauseUntil: sim.t + 0.5, last: null, lastSawT: -9, locker: null, lockerPath: false, nextBreath: sim.t + 2, moved: false });
+  Object.assign(KC, { rush: false, t0: sim.t, until: sim.t + rand(55, 80), path: [], pauseUntil: sim.t + 0.5, last: null, lastSawT: -9, locker: null, lockerPath: false, nextBreath: sim.t + 2, moved: false });
   sfxSlam(at(cx(c), 1.5, cz(r))); logEvent('carnicero', 'entra'); return true; }
 function patrolTarget() { const maxV = Math.max(1, 6 - Math.floor((sim.t - KC.t0) / 10));   // the search closes in on where you are
   const near = [...bfs(playerCell())].filter(([k, v]) => v >= Math.min(2, maxV) && v <= maxV), all = [...bfs(cellOf(K.g.position.x, K.g.position.z))].filter(([k, v]) => v >= 3);
   const src = Math.random() < 0.7 && near.length ? near : all.length ? all : near; const [k] = src[Math.floor(Math.random() * src.length)]; const [c, r] = k.split(',').map(Number);
   return { x: cx(c), z: cz(r) }; }
-function endHunt(why) { if (K.state === 'off') return; K.state = 'off'; K.g.visible = false; logEvent('carnicero_fin', why); endMajor('hunt'); }
+function startRush() { if (K.state !== 'off') return false; const { h, f, d } = freeAhead(12); if (d < 5) return false; const D0 = Math.min(d, rand(6, 9));
+  K.g.position.set(h.x + f.x * D0, 0, h.z + f.z * D0); faceTo(K.g, h); K.g.visible = true; K.state = 'rush'; K.mode = 'alert'; K.detect = 1;
+  Object.assign(KC, { t0: sim.t, until: sim.t + 6, rushGo: sim.t + rand(0.7, 1.0), rush: true, path: [], locker: null, lockerPath: false, lastSawT: sim.t, nextBreath: sim.t + 9, moved: false });
+  flickerUntil = sim.t + 0.6; sfxGrowl(at(K.g.position.x, 1.9, K.g.position.z), 1.3); heartReact(10); logEvent('carnicero', 'embestida'); return true; }
+function endHunt(why) { if (K.state === 'off') return; K.state = 'off'; K.g.position.y = 0; K.g.visible = false; logEvent('carnicero_fin', why); endMajor('hunt'); }
 function catchPlayer() { if (hidden) toggleHide('sacado');
-  const h = getHead(), f = forwardXZ().clone(); K.g.position.set(h.x + f.x * 1.25, 0, h.z + f.z * 1.25); faceTo(K.g, h);
+  const h = getHead(), f = forwardXZ().clone(); const kd = KC.rush ? 1.45 : 1.25; K.g.position.set(h.x + f.x * kd, 0, h.z + f.z * kd); faceTo(K.g, h);
   K.state = 'attack'; K.mode = 'attack'; KC.until = sim.t + 1.1; sfxRoar(at(h.x + f.x, 1.9, h.z + f.z)); sfxStinger(); flashRed(0.85); buzzAll(1, 600); heartReact(22); logEvent('attack', 'carnicero'); }
 const dragged = () => K.state === 'attack' || K.state === 'drag';
 function dragAway() { const d = bfs(playerCell()); const cand = [...d].filter(([k, v]) => v >= 3 && v <= 6).map(([k]) => k.split(',').map(Number)).filter(([c, r]) => !'EDL'.includes(MAP[r][c]));
@@ -1843,7 +1847,7 @@ function chaserStep(dt) {
   const h = getHead(), p = K.g.position, d = Math.hypot(h.x - p.x, h.z - p.z), sees = !dragged() && canSee();
   if (sees) { KC.last = { x: h.x, z: h.z }; KC.lastSawT = sim.t; }
   if (K.state === 'patrol' || K.state === 'search' || K.state === 'leave') {
-    if (sees) K.detect += dt * (d < 1.7 ? 3 : 1 / (0.35 + 0.11 * d)) * (1 + 0.5 * hrAro); else K.detect = Math.max(0, K.detect - dt * 0.4);
+    if (sees) K.detect += dt * (d < 1.7 ? 3 : 1.5 / (0.35 + 0.11 * d)) * (1 + 0.5 * hrAro); else K.detect = Math.max(0, K.detect - dt * 0.4);
     if (K.detect >= 1) { K.state = 'alert'; K.mode = 'alert'; KC.alertUntil = sim.t + 0.6; KC.path = []; sfxGrowl(at(p.x, 1.9, p.z)); heartReact(15); logEvent('carnicero', 'te_vio'); } }
   switch (K.state) {
     case 'patrol': {
@@ -1852,6 +1856,11 @@ function chaserStep(dt) {
       if (KC.pi >= KC.path.length) { const t = patrolTarget(); setPath(t.x, t.z); }
       K.mode = 'walk'; if (followPath(1.05, dt)) { KC.pauseUntil = sim.t + rand(1, 3); KC.path = []; KC.pi = 0; }
       break; }
+    case 'rush': faceTo(K.g, h);
+      if (sim.t < KC.rushGo) { K.mode = 'alert'; break; }
+      if (K.mode !== 'run') { K.mode = 'run'; sfxRoar(at(p.x, 1.9, p.z)); }
+      moveToward(K.g, h.x, h.z, 6.5, dt); if (d < 1.4) catchPlayer(); else if (sim.t > KC.until) endHunt('embestida');
+      break;
     case 'alert': turnToward(K.g, h.x, h.z, dt * 10); if (sim.t > KC.alertUntil) { K.state = 'chase'; K.mode = 'run'; KC.nextRepath = 0; } break;
     case 'chase': {
       const sp = playerSpeed() * (0.9 + 0.25 * hrAro);     // calm: a little slower than you; panicking: faster than you
@@ -1870,7 +1879,9 @@ function chaserStep(dt) {
       if (sim.t > KC.searchUntil) { K.state = 'patrol'; KC.path = []; KC.pi = 0; KC.until = Math.max(KC.until, sim.t + 12); logEvent('carnicero', 'vuelve_a_patrullar'); }
       break; }
     case 'leave': K.mode = 'walk'; if (followPath(1.2, dt)) endHunt('se_fue'); break;
-    case 'attack': faceTo(K.g, h); if (sim.t > KC.until) { K.state = 'drag'; K.mode = 'idle'; KC.until = sim.t + 1.8; veilTarget = 1; K.g.visible = false; KC.moved = false; } return;
+    case 'attack': faceTo(K.g, h);
+      if (KM.ready && KM.bones.Head) { KM.bones.Head.getWorldPosition(tmpHead); p.y += (clamp(p.y + h.y + 0.06 - tmpHead.y, -0.9, 0.2) - p.y) * Math.min(1, dt * 20); }
+      if (KC.rush && sim.t > KC.until) { blackoutUntil = sim.t + 0.5; KC.rush = false; endHunt('embestida'); return; } if (sim.t > KC.until) { K.state = 'drag'; K.mode = 'idle'; KC.until = sim.t + 1.8; veilTarget = 1; K.g.visible = false; KC.moved = false; } return;
     case 'drag': if (sim.t > KC.until - 0.9 && !KC.moved) { KC.moved = true; dragAway(); toast('El cirujano te arrastró a otra parte', 2.5); } if (sim.t > KC.until) { veilTarget = 0; endHunt('atrapado'); } return;
   }
   // he warns you he is near, without always telling you where
@@ -1952,7 +1963,7 @@ function fireScare(tr) { tr.fired = true; SCARES[tr.id](); logEvent('scare', 'S'
 const DIR = { phase: 'explore', T: 0, trigger: 0.85, until: 0, major: '', prev: '', last: { hunt: -999, scream: -999, hang: -999 }, nextCeil: Infinity, nextAmb: Infinity, nextPop: Infinity };
 const majorActive = () => K.state !== 'off' || (DAMA.state !== 'off' && DS.major) || (R.state !== 'off' && RC.kind === 'hang');
 function startMajor() {
-  const w = { hunt: sim.t - DIR.last.hunt > 50 ? 1.3 : 0, scream: sim.t - DIR.last.scream > 28 ? 1.4 : 0, hang: sim.t - DIR.last.hang > 30 ? 0.9 : 0 };
+  const w = { hunt: sim.t - DIR.last.hunt > 30 ? 1.9 : 0, scream: sim.t - DIR.last.scream > 28 ? 1.4 : 0, hang: sim.t - DIR.last.hang > 30 ? 0.9 : 0 };
   if (DIR.prev && w[DIR.prev]) w[DIR.prev] *= 0.35;
   const pick = pickW(w); if (!pick) { DIR.T = 0.7; return; }
   if (R.state !== 'off') endCeiling('cede_el_paso'); if (DAMA.state !== 'off') endDama('cede_el_paso');
@@ -1973,7 +1984,8 @@ function directorStep(dt) {
     const calmSince = sim.t - Math.max(DIR.last.hunt, DIR.last.scream, DIR.last.hang);
     if (!majorActive() && DAMA.state === 'off' && K.state === 'off' && calmSince > 6) {
       if (R.state !== 'off') endCeiling('cede_el_paso');
-      const ok = startScream(pickW({ pop: 2.2, turn: 1 })) || startScream('pop') || startScream('turn') || startScream('front');
+      const wantK = DIR.lastPopWho !== 'K' && Math.random() < 0.75, who = wantK && startRush() ? 'K' : (startScream(pickW({ pop: 2.2, turn: 1 })) || startScream('pop') || startScream('turn') || startScream('front')) ? 'D' : (!wantK && startRush()) ? 'K' : '';
+      const ok = !!who; if (ok) DIR.lastPopWho = who;
       if (ok) logEvent('director', 'screamer_espontaneo');
       DIR.nextPop = sim.t + (ok ? rand(13, 22) * (1 - 0.35 * hrAro) : 2);
     } else DIR.nextPop = sim.t + rand(2, 4); }
@@ -2173,7 +2185,7 @@ function drawWrist() {
 if (innerWidth < 640) $('collapse').click();
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 loadCirujano(); loadEnfermera(); loadPaciente();
-window.__latido = { WAY, SESSION, finish, buildSession, ESP, espLive, PM, NM, KM, setMorphNurse: on => setMorph(DAMA.rig, on), mapFree: (x, z) => cellAt(x, z) !== '#', scene, hemi, camera, GURNEY, CHAIR, CURT, MON, MONS, SCARES, solids, scarePropsStep, DAMA, R, K, DS, RC, KC, DIR, lockers, decals, shut, sealed, startScream, startCeiling, startHunt, startMajor, toggleHide, get hidden() { return hidden; },
+window.__latido = { startRush, WAY, SESSION, finish, buildSession, ESP, espLive, PM, NM, KM, setMorphNurse: on => setMorph(DAMA.rig, on), mapFree: (x, z) => cellAt(x, z) !== '#', scene, hemi, camera, GURNEY, CHAIR, CURT, MON, MONS, SCARES, solids, scarePropsStep, DAMA, R, K, DS, RC, KC, DIR, lockers, decals, shut, sealed, startScream, startCeiling, startHunt, startMajor, toggleHide, get hidden() { return hidden; },
   get level() { return level; }, get hrAro() { return hrAro; }, flashlight, sim, algo, events, keys, triggers, dolly,
   tick: (sec, step = 0.02) => { for (let t = 0; t < sec; t += step) update(step); }, setYaw: v => { yaw = v; }, setPitch: v => { pitch = v; }, teleport: (c, r) => { dolly.position.set(cx(c), 0, cz(r)); } };
 </script>
