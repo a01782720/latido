@@ -221,6 +221,16 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
   </div>
 </section>
 
+<div id="bootDiag" style="position:fixed;left:12px;bottom:12px;z-index:50;max-width:min(560px,calc(100vw - 24px));font:13px/1.4 monospace;color:#d9e2de;background:rgba(10,14,12,.92);border:1px solid #2a3a33;border-radius:6px;padding:8px 10px">Cargando el juego…</div>
+<script>
+(function () { const box = document.getElementById('bootDiag'), errs = [], t0 = Date.now();
+  const show = (txt, bad) => { box.style.display = 'block'; box.style.borderColor = bad ? '#ff3344' : '#2a3a33'; box.textContent = txt; };
+  addEventListener('error', e => { const m = e.message || (e.target && (e.target.src || e.target.href) ? 'No se pudo descargar: ' + (e.target.src || e.target.href) : 'error'); errs.push(m); show('Error al cargar: ' + errs.join(' | '), true); }, true);
+  addEventListener('unhandledrejection', e => { errs.push(String(e.reason && e.reason.message || e.reason)); show('Error al cargar: ' + errs.join(' | '), true); });
+  const tick = () => { if (window.__latido) { box.style.display = 'none'; return; } const s = Math.round((Date.now() - t0) / 1000);
+    if (!errs.length) show(s < 15 ? 'Cargando el juego… ' + s + ' s' : 'Sigue cargando (' + s + ' s). Si no avanza, toma foto de este mensaje.', s >= 15); setTimeout(tick, 1000); };
+  tick(); })();
+</script>
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
