@@ -2105,17 +2105,20 @@ function autoBaseline() { if (!algo.baseline && !algo.collecting) { $('baselineB
    Everything needed for the report: HR every 0.5 s with state and fear level, every RR interval, and every game event.
    At the end it is saved on this device (localStorage), sent to <canal>/sesion over MQTT when connected, and can be downloaded. */
 const SESSION = { rr: [], samples: [], next: 0 };
+function autoSave() { if (!running || !SESSION.samples.length) return; try { saveSession(buildSession('incompleta')); } catch (e) {} }
+setInterval(autoSave, 15000);
+addEventListener('pagehide', autoSave); document.addEventListener('visibilitychange', () => { if (document.hidden) autoSave(); });
 function recordTick() { if (!running || sim.t < SESSION.next) return; SESSION.next = sim.t + 0.5;
   SESSION.samples.push([+(sim.t - startedAt).toFixed(1), +sim.hr.toFixed(1), algo.state, +level.toFixed(3), espLive() ? 1 : 0, hidden ? 1 : 0]); }
 function playerName() { return ($('playerName').value || '').trim() || 'Jugador'; }
 function buildSession(outcome) {
   const t0 = startedAt;
-  return { v: 1, id: 'S' + Date.now().toString(36), name: playerName(), date: new Date().toISOString(), outcome, durationS: +(sim.t - t0).toFixed(1),
+  return { v: 1, id: SESSION.id || (SESSION.id = 'S' + Date.now().toString(36)), name: playerName(), date: SESSION.date || (SESSION.date = new Date().toISOString()), outcome, durationS: +(sim.t - t0).toFixed(1),
     baseline: algo.baseline ? +algo.baseline.toFixed(1) : null, baselineDur: algo.collectDur, thresholds: { up: algo.UP, down: algo.DOWN, persistS: algo.PERSIST },
     source: ESP.mode === 'esp' ? 'esp32' : 'simulada', broker: ESP.mode === 'esp' ? ESP.cfg.topic : null, keys: keysTaken,
     samples: SESSION.samples, rr: SESSION.rr, events: events.filter(e => e.type !== 'modelo').map(e => ({ ...e, t: +(e.t - t0).toFixed(2) })) }; }
 function saveSession(S) { const txt = JSON.stringify(S);
-  try { const all = JSON.parse(localStorage.getItem('latidoSesiones') || '[]'); all.unshift(S); while (all.length > 8) all.pop(); localStorage.setItem('latidoSesiones', JSON.stringify(all)); }
+  try { const all = JSON.parse(localStorage.getItem('latidoSesiones') || '[]'); const old = all.findIndex(x => x.id === S.id); if (old >= 0) all.splice(old, 1); all.unshift(S); while (all.length > 8) all.pop(); localStorage.setItem('latidoSesiones', JSON.stringify(all)); }
   catch (e) { try { localStorage.setItem('latidoSesiones', JSON.stringify([S])); } catch (e2) {} }
   try { if (ESP.client && ESP.connected) { ESP.client.publish(ESP.cfg.topic + '/sesion', txt, { qos: 1, retain: true }); return 'enviado'; } } catch (e) {}
   return 'local'; }
@@ -2163,6 +2166,7 @@ function drawWrist() {
   if (!ok) { note.textContent = 'VR no disponible aquí. En los lentes Meta aparecerá el botón ENTER VR.'; return; }
   const btn = VRButton.createButton(renderer); $('vrSlot').appendChild(btn);
   btn.addEventListener('click', () => { initAudio(); if (AC.state === 'suspended') AC.resume(); });
+  renderer.xr.addEventListener('sessionend', () => autoSave());
   renderer.xr.addEventListener('sessionstart', () => { if (!running) { $('startScreen').hidden = true; running = true; startedAt = sim.t; logEvent('game_start', 'vr'); autoBaseline(); } camera.rotation.set(0, 0, 0); dolly.rotation.y = yaw; });
   note.textContent = 'VR: stick izquierdo camina, stick derecho gira, X simula un susto, Y te calma. Mira tu muñeca izquierda para ver tu frecuencia. Juega sentado.';
 })();

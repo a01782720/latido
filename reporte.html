@@ -182,7 +182,7 @@ function render(S) {
     <div class="kpi"><b>${f0(A.stT[2] / tot * 100)} %</b><span>tiempo en estado ALTO</span></div>
     <div class="kpi"><b>${A.reactions.filter(r => r.cat !== 'ambient' && r.resp).length}/${A.reactions.filter(r => r.cat !== 'ambient').length}</b><span>sustos con respuesta cardiaca</span></div>
     <div class="kpi"><b>${A.hrvGame ? f1(A.hrvGame.rmssd) : '—'}</b><span>RMSSD en juego (ms)</span></div>
-    <div class="kpi"><b>${S.outcome === 'escapo' ? 'Escapó' : 'No escapó'}</b><span>resultado</span></div>
+    <div class="kpi"><b>${S.outcome === 'escapo' ? 'Escapó' : S.outcome === 'incompleta' ? 'Sin terminar' : 'No escapó'}</b><span>resultado</span></div>
   </div></section>
   <section class="card"><h2>Frecuencia cardiaca durante la sesión</h2>${chartHR(S, A)}
     <div class="legend"><span><i style="background:#2a7d57;opacity:.35"></i>estado bajo</span><span><i style="background:#c98400;opacity:.35"></i>estado medio</span><span><i style="background:#c4202f;opacity:.35"></i>estado alto</span>
@@ -240,7 +240,7 @@ $('mqttBtn').addEventListener('click', () => { let cfg = { broker: 'wss://broker
   mq.on('message', (t, buf) => { try { const S = JSON.parse(buf.toString()); addSession(S); try { const all = JSON.parse(localStorage.getItem('latidoSesiones') || '[]').filter(x => x.id !== S.id); all.unshift(S); while (all.length > 8) all.pop(); localStorage.setItem('latidoSesiones', JSON.stringify(all)); } catch (e) {} } catch (e) {} });
   mq.on('error', e => { $('mqttInfo').textContent = 'Error MQTT: ' + (e.message || e); }); });
 fill();
-const want = new URLSearchParams(location.search).get('id'); const first = want ? SESS.find(s => s.id === want) : SESS[0];
+const want = new URLSearchParams(location.search).get('id'); const first = (want && SESS.find(s => s.id === want)) || SESS[0];
 if (first) { $('sessSel').value = String(SESS.indexOf(first)); render(first); }
 if (new URLSearchParams(location.search).get('mqtt') === '1') $('mqttBtn').click();
 </script>
