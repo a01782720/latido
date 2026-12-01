@@ -136,7 +136,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 
 <div id="hud">
   <div id="keys">Tarjeta <b id="keyCount">0</b>/1</div>
-  <div id="goal">Encuentra la tarjeta de la morgue y llega a la SALIDA DE EMERGENCIA. Si te persiguen, escóndete en un armario.</div>
+  <div id="goal">Sigue la <b style="color:#ff5a5f">línea roja del piso</b> hasta la MORGUE y toma la tarjeta; después sigue la <b style="color:#4fd68a">línea verde</b> hasta la SALIDA. Si te persiguen, escóndete en un armario.</div>
 </div>
 <div id="slats" hidden aria-hidden="true"></div>
 <div id="toast"></div>
@@ -1292,6 +1292,23 @@ function monitorBeep() { if (!AC || sim.t < MON.flat || !running) return; const 
   bakeInto(STATIC);
 })();
 
+/* ---------- wayfinding: hospital floor lines (red to the MORGUE, green to the exit) and a key card that beeps ---------- */
+function bfsCells(a, b) { const prev = new Map([[a.join(), null]]), q = [a];
+  while (q.length) { const [c, r] = q.shift(); if (c === b[0] && r === b[1]) break;
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = [c + dc, r + dr]; if (MAP[n[1]]?.[n[0]] && MAP[n[1]][n[0]] !== '#' && !prev.has(n.join())) { prev.set(n.join(), [c, r]); q.push(n); } } }
+  const out = []; let n = b; while (n) { out.unshift(n); n = prev.get(n.join()); } return out; }
+function floorLine(cells, color) { const geos = [];
+  for (let i = 0; i < cells.length - 1; i++) { const [c0, r0] = cells[i], [c1, r1] = cells[i + 1], x0 = cx(c0), z0 = cz(r0), x1 = cx(c1), z1 = cz(r1), ang = Math.atan2(x1 - x0, z1 - z0);
+    geos.push(new THREE.PlaneGeometry(0.13, CELL + 0.13).rotateX(-Math.PI / 2).rotateY(ang).translate((x0 + x1) / 2, 0, (z0 + z1) / 2));
+    const sh = new THREE.Shape(); sh.moveTo(-0.22, -0.1); sh.lineTo(0, 0.14); sh.lineTo(0.22, -0.1); sh.lineTo(0.22, -0.2); sh.lineTo(0, 0.04); sh.lineTo(-0.22, -0.2); sh.closePath();   // chevron pointing the way
+    geos.push(new THREE.ShapeGeometry(sh).rotateX(-Math.PI / 2).rotateY(ang + Math.PI).translate((x0 + x1) / 2, 0, (z0 + z1) / 2)); }
+  const m = new THREE.Mesh(mergeGeometries(geos.map(g => { g.deleteAttribute('uv'); return g; })), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.55, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -3 }));
+  m.position.y = 0.006; scene.add(m); return m; }
+const WAY = { toKey: floorLine(bfsCells(start, [keys[0].c, keys[0].r]), 0xc0182a), toExit: floorLine(bfsCells([keys[0].c, keys[0].r], exitCell), 0x16a052), nextPing: 0 };
+WAY.toExit.visible = false;
+function wayStep() { const k = keys[0]; if (!running || k.taken || sim.t < WAY.nextPing) return; WAY.nextPing = sim.t + 2.4;
+  sfxBeep(at(k.obj.position.x, 1.1, k.obj.position.z), 1650, 0.45); setTimeout(() => sfxBeep(at(k.obj.position.x, 1.1, k.obj.position.z), 1650, 0.3), 140); }
+
 /* ================= PLAYER / INPUT ================= */
 let yaw = -Math.PI / 2, pitch = 0;
 dolly.position.set(cx(start[0]), 0, cz(start[1]));
@@ -2028,7 +2045,7 @@ function update(dt) {
   const h = getHead();
   keys.forEach(k => { if (k.taken) return; k.obj.rotation.y += dt * 1.5; k.obj.position.y = 1.1 + Math.sin(sim.t * 2 + k.c) * 0.06;
     if (Math.hypot(h.x - k.obj.position.x, h.z - k.obj.position.z) < 0.9) { k.taken = true; k.obj.visible = false; keysTaken++; $('keyCount').textContent = keysTaken; sfxPickup(); logEvent('key', String(keysTaken));
-      if (keysTaken === keys.length) { doorOpen = true; toast('Se desbloqueó la salida de emergencia'); sfxSlam(at(door.position.x, 1.5, door.position.z)); logEvent('door_open'); } } });
+      if (keysTaken === keys.length) { doorOpen = true; WAY.toKey.visible = false; WAY.toExit.visible = true; toast('Salida desbloqueada: sigue la línea verde'); sfxSlam(at(door.position.x, 1.5, door.position.z)); logEvent('door_open'); } } });
   if (doorOpen && doorLift < WALL_H - 0.2) { doorLift = Math.min(WALL_H - 0.2, doorLift + dt * 1.2); door.position.y = WALL_H / 2 + doorLift; }
   const [c, r] = playerCell();
   if (!dragged() && !hidden && !majorActive() && DAMA.state === 'off') for (const tr of triggers) if (!tr.fired && tr.c === c && tr.r === r) fireScare(tr);
@@ -2037,7 +2054,7 @@ function update(dt) {
   animDama(DAMA.rig, DAMA.g, DAMA.mode, dt); animReptante(R.rig, R.g, R.mode, dt); if (KM.ready) animCirujano(K.mode, dt); else animCarnicero(K.rig, K.g, K.mode, dt);
   scarePropsStep(dt); lampStep(); drawMonitors();
   hideUI();
-  atmosphere(dt); updateListener(); drawWrist(); recordTick();
+  atmosphere(dt); updateListener(); drawWrist(); recordTick(); wayStep();
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').style.opacity = 0; }
 }
 renderer.setAnimationLoop(now => { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); renderer.render(scene, camera); });
@@ -2064,7 +2081,7 @@ function saveSession(S) { const txt = JSON.stringify(S);
 function downloadSession(S) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' }));
   a.download = 'latido_' + S.name.replace(/[^\wáéíóúñÁÉÍÓÚÑ-]+/g, '_') + '_' + S.date.slice(0, 16).replace(/[:T]/g, '-') + '.json'; document.body.appendChild(a); a.click(); a.remove(); }
 let LAST_SESSION = null;
-function begin() { autoBaseline(); initAudio(); if (AC.state === 'suspended') AC.resume(); $('startScreen').hidden = true; running = true; startedAt = sim.t; logEvent('game_start'); }
+function begin() { autoBaseline(); initAudio(); if (AC.state === 'suspended') AC.resume(); $('startScreen').hidden = true; running = true; startedAt = sim.t; logEvent('game_start'); setTimeout(() => toast('Sigue la línea roja del piso hasta la morgue', 4), 22000); }
 function finish(outcome = 'escapo') { if (!running) return; running = false; logEvent(outcome === 'escapo' ? 'escape' : 'fin_sesion', outcome); const s = renderer.xr.getSession(); if (s) s.end(); if (document.pointerLockElement) document.exitPointerLock();
   const n = t => events.filter(e => e.type === t).length;
   LAST_SESSION = buildSession(outcome); const where = saveSession(LAST_SESSION);
