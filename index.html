@@ -136,7 +136,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 
 <div id="hud">
   <div id="keys">Tarjeta <b id="keyCount">0</b>/1</div>
-  <div id="goal">Sigue la <b style="color:#ff5a5f">línea roja del piso</b> hasta la MORGUE y toma la tarjeta; después sigue la <b style="color:#4fd68a">línea verde</b> hasta la SALIDA. Si te persiguen, escóndete en un armario.</div>
+  <div id="goal">Encuentra la tarjeta de la MORGUE y llega a la SALIDA DE EMERGENCIA. Fíjate en los avisos de las paredes. Si te persiguen, escóndete en un armario.</div>
 </div>
 <div id="slats" hidden aria-hidden="true"></div>
 <div id="toast"></div>
@@ -655,7 +655,8 @@ function animDama(rig, grp, mode, dt) {
   if (!scream && t > rig.twitchUntil + rand(0.8, 3) && Math.random() < dt * 0.9) { rig.twitchUntil = t + 0.09; rig.tw.set(rand(-0.25, 0.25), rand(-0.35, 0.35), rand(-0.3, 0.3)); }
   const tw = t < rig.twitchUntil ? 1 : 0; rig.tw.multiplyScalar(tw ? 1 : 1 - Math.min(1, dt * 3));
   if (scream) {   // violent: head shakes, jaw hangs open, arms snap up at you with the needle
-    rig.headG.rotation.set(-0.5 + rand(-0.1, 0.1), rand(-0.2, 0.2), rand(-0.3, 0.3));
+    if (rig.model) rig.headG.rotation.set(rand(-0.05, 0.05), rand(-0.09, 0.09), rand(-0.14, 0.14));
+    else rig.headG.rotation.set(-0.5 + rand(-0.1, 0.1), rand(-0.2, 0.2), rand(-0.3, 0.3));
     rig.headG.scale.lerp(tmpS.set(1, 1.08, 1), Math.min(1, dt * 25)); rig.hair.scale.lerp(tmpS.set(1.2, 1.04, 1.2), Math.min(1, dt * 20));
     if (!rig.model) { rig.torso.rotation.x += (0.6 - rig.torso.rotation.x) * Math.min(1, dt * 20); rig.torso.position.y += (1.48 - rig.torso.position.y) * Math.min(1, dt * 20); }
   } else {        // still, head bowed and tilted unnaturally to one side; in 'rise' she slowly lifts her face toward you
@@ -1018,7 +1019,7 @@ function animDamaModel(rig, mode, dt) {
   for (const [b, q] of NM.base) b.quaternion.copy(q);
   hold.updateMatrixWorld(true);
   const tw = t < rig.twitchUntil ? 1 : 0;
-  NM.lean = (NM.lean || 0) + ((scream ? 0.55 : mode === 'rise' ? -0.04 : 0.06) - (NM.lean || 0)) * Math.min(1, dt * (scream ? 20 : 4));
+  NM.lean = (NM.lean || 0) + ((scream ? 0.2 : mode === 'rise' ? -0.04 : 0.06) - (NM.lean || 0)) * Math.min(1, dt * (scream ? 20 : 4));
   NM.arms = (NM.arms || 0) + ((scream ? -1.35 : 0) - (NM.arms || 0)) * Math.min(1, dt * (scream ? 22 : 4));
   boneRotIn(hold, B.Spine1, AX, NM.lean * 0.6 + Math.sin(t * 1.3) * 0.012); boneRotIn(hold, B.Spine2, AX, NM.lean * 0.4); hold.updateMatrixWorld(true);
   boneRotIn(hold, B.LeftArm, AX, NM.arms + (tw ? rig.tw.x * 0.4 : 0)); boneRotIn(hold, B.RightArm, AX, NM.arms * 1.15 + (tw ? rig.tw.y * 0.4 : 0));
@@ -1281,7 +1282,7 @@ function monitorBeep() { if (!AC || sim.t < MON.flat || !running) return; const 
   spots.sort(() => Math.random() - 0.5);
   const doorMats = [0, 1, 2, 3, 4, 5].map(i => flatMat(doorCanvas('HAB ' + (200 + Math.floor(rand(1, 40))), i === 0)));
   const orMat = flatMat(doubleDoorCanvas('QUIRÓFANO', false));
-  const SIGNS = [['QUIRÓFANO →', '#8f1016'], ['← MORGUE', '#1a1a1a'], ['PEDIATRÍA', '#2a6a9a'], ['RAYOS X', '#c8a020'], ['TERAPIA INTENSIVA', '#8f1016'], ['URGENCIAS →', '#8f1016'], ['SALA DE ESPERA', '#2a6a9a'], ['SILENCIO', '#3a6a4a'], ['PABELLÓN C', '#2a6a9a']];
+  const SIGNS = [['QUIRÓFANO →', '#8f1016'], ['ARCHIVO', '#1a1a1a'], ['PEDIATRÍA', '#2a6a9a'], ['RAYOS X', '#c8a020'], ['TERAPIA INTENSIVA', '#8f1016'], ['URGENCIAS →', '#8f1016'], ['SALA DE ESPERA', '#2a6a9a'], ['SILENCIO', '#3a6a4a'], ['PABELLÓN C', '#2a6a9a']];
   let si = 0, di = 0, mi = 0;
   spots.forEach((sp, i) => { const k = i % 5;
     if (k === 0 || k === 2) { if (di++ < 16) STATIC.add(wallPlane(sp.c, sp.dc, sp.dr, di % 6 === 3 ? 1.85 : 1.0, di % 6 === 3 ? 2.24 : 2.15, di % 6 === 3 ? 1.12 : 1.075, di % 6 === 3 ? orMat : doorMats[di % 6], rand(-0.35, 0.35) * (di % 6 === 3 ? 0 : 1))); }
@@ -1302,22 +1303,38 @@ function monitorBeep() { if (!AC || sim.t < MON.flat || !running) return; const 
   bakeInto(STATIC);
 })();
 
-/* ---------- wayfinding: hospital floor lines (red to the MORGUE, green to the exit) and a key card that beeps ---------- */
+/* ---------- wayfinding: small worn signs at the turns of the route (MORGUE, then SALIDA) and a key card that beeps up close ---------- */
 function bfsCells(a, b) { const prev = new Map([[a.join(), null]]), q = [a];
   while (q.length) { const [c, r] = q.shift(); if (c === b[0] && r === b[1]) break;
     for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = [c + dc, r + dr]; if (MAP[n[1]]?.[n[0]] && MAP[n[1]][n[0]] !== '#' && !prev.has(n.join())) { prev.set(n.join(), [c, r]); q.push(n); } } }
   const out = []; let n = b; while (n) { out.unshift(n); n = prev.get(n.join()); } return out; }
-function floorLine(cells, color) { const geos = [];
-  for (let i = 0; i < cells.length - 1; i++) { const [c0, r0] = cells[i], [c1, r1] = cells[i + 1], x0 = cx(c0), z0 = cz(r0), x1 = cx(c1), z1 = cz(r1), ang = Math.atan2(x1 - x0, z1 - z0);
-    geos.push(new THREE.PlaneGeometry(0.13, CELL + 0.13).rotateX(-Math.PI / 2).rotateY(ang).translate((x0 + x1) / 2, 0, (z0 + z1) / 2));
-    const sh = new THREE.Shape(); sh.moveTo(-0.22, -0.1); sh.lineTo(0, 0.14); sh.lineTo(0.22, -0.1); sh.lineTo(0.22, -0.2); sh.lineTo(0, 0.04); sh.lineTo(-0.22, -0.2); sh.closePath();   // chevron pointing the way
-    geos.push(new THREE.ShapeGeometry(sh).rotateX(-Math.PI / 2).rotateY(ang + Math.PI).translate((x0 + x1) / 2, 0, (z0 + z1) / 2)); }
-  const m = new THREE.Mesh(mergeGeometries(geos.map(g => { g.deleteAttribute('uv'); return g; })), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.55, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -3 }));
-  m.position.y = 0.006; scene.add(m); return m; }
-const WAY = { toKey: floorLine(bfsCells(start, [keys[0].c, keys[0].r]), 0xc0182a), toExit: floorLine(bfsCells([keys[0].c, keys[0].r], exitCell), 0x16a052), nextPing: 0 };
+function hintCanvas(label, arrow, exit) { const W = 320, H = 112, cv = makeCanvas(W, H), g = cv.getContext('2d');
+  if (exit) { g.fillStyle = '#1f6b3a'; g.fillRect(0, 0, W, H); grain(g, W, H, 30); g.fillStyle = '#e8efe6'; }
+  else { g.fillStyle = '#a9a493'; g.fillRect(0, 0, W, H); grain(g, W, H, 34); g.fillStyle = '#2a2622'; g.fillRect(0, 0, W, 8); g.fillRect(0, H - 8, W, 8); g.fillStyle = '#1e1a16'; }
+  const ink = g.fillStyle; g.font = 'bold 44px Arial'; g.textBaseline = 'middle'; g.textAlign = arrow > 0 ? 'left' : 'right';
+  g.fillText(label, arrow > 0 ? 18 : W - 18, H / 2 + 2);
+  // a fat arrow drawn as a shape, readable from a distance
+  g.save(); g.translate(arrow > 0 ? W - 46 : 46, H / 2); g.scale(arrow > 0 ? 1 : -1, 1); g.fillStyle = ink; g.beginPath();
+  g.moveTo(-30, -9); g.lineTo(4, -9); g.lineTo(4, -24); g.lineTo(32, 0); g.lineTo(4, 24); g.lineTo(4, 9); g.lineTo(-30, 9); g.closePath(); g.fill(); g.restore();
+  for (let i = 0; i < 5; i++) { g.fillStyle = 'rgba(40,28,14,.4)'; g.beginPath(); g.ellipse(rand(0, W), rand(0, H), rand(10, 40), rand(6, 18), 0, 0, 6.28); g.fill(); }
+  if (Math.random() < 0.5) { g.fillStyle = 'rgba(70,4,6,.75)'; g.fillRect(rand(20, W - 20), rand(50, 90), rand(3, 6), rand(14, 40)); }
+  return cv; }
+// one small sign at each turn of the route, on the wall you face when you arrive, arrow pointing the way to go
+function routeSigns(cells, label, exit) { const grp = new THREE.Group();
+  for (let i = 1; i < cells.length - 1; i++) { const [c, r] = cells[i], din = [c - cells[i - 1][0], r - cells[i - 1][1]], dout = [cells[i + 1][0] - c, cells[i + 1][1] - r];
+    if (din[0] === dout[0] && din[1] === dout[1]) continue;                    // straight on: no sign
+    const walls = [[din[0], din[1]], [-dout[0], -dout[1]], [dout[1], -dout[0]], [-dout[1], dout[0]]].filter(([dc, dr]) => MAP[r + dr]?.[c + dc] === '#' && !(dc === -din[0] && dr === -din[1]));
+    if (!walls.length) continue; const [dc, dr] = walls[0], side = dout[0] * -dr + dout[1] * dc;   // right of someone facing that wall = (-dr, dc)
+    if (!side) continue;
+    const m = wallPlane({ x: cx(c), z: cz(r) }, dc, dr, 0.62, 0.22, exit ? 2.15 : rand(1.5, 1.75), flatMat(hintCanvas(label, side, exit), exit ? { emissive: 0x1d7a3e, emissiveIntensity: 0.18 } : {}), rand(-0.3, 0.3), 0.02);
+    m.rotation.z += rand(-0.07, 0.07); grp.add(m); }
+  scene.add(grp); return grp; }
+const WAY = { toKey: routeSigns(bfsCells(start, [keys[0].c, keys[0].r]), 'MORGUE', false), toExit: routeSigns(bfsCells([keys[0].c, keys[0].r], exitCell), 'SALIDA', true), nextPing: 0 };
 WAY.toExit.visible = false;
-function wayStep() { const k = keys[0]; if (!running || k.taken || sim.t < WAY.nextPing) return; WAY.nextPing = sim.t + 2.4;
-  sfxBeep(at(k.obj.position.x, 1.1, k.obj.position.z), 1650, 0.45); setTimeout(() => sfxBeep(at(k.obj.position.x, 1.1, k.obj.position.z), 1650, 0.3), 140); }
+// the key card only beeps when you are already close
+function wayStep() { const k = keys[0]; if (!running || k.taken || sim.t < WAY.nextPing) return; WAY.nextPing = sim.t + 3.2;
+  const h = getHead(); if (Math.hypot(h.x - k.obj.position.x, h.z - k.obj.position.z) > 7) return;
+  sfxBeep(at(k.obj.position.x, 1.1, k.obj.position.z), 1650, 0.3); }
 
 /* ================= PLAYER / INPUT ================= */
 let yaw = -Math.PI / 2, pitch = 0;
@@ -1692,41 +1709,48 @@ addEventListener('keydown', e => { if (e.code === 'KeyE') toggleHide(); });
 $('hideBtn').addEventListener('click', () => toggleHide());
 
 /* ---------- La Señora de negro: screamer only ---------- */
-const DS = { until: 0, seenT: 0, trigAt: 0, mode: '', major: false, t0: 0, from: null, to: null };
+const tmpHead = new V3();
+const DS = { born: 0, until: 0, seenT: 0, trigAt: 0, mode: '', major: false, t0: 0, from: null, to: null };
 function damaPlace(mode) { const h = getHead();
   if (mode === 'ahead' || mode === 'front') { const { f, d } = freeAhead(); const k = Math.min(mode === 'front' ? 2.4 : rand(3.0, 5.2), d); if (k < 1.8) return null; return { x: h.x + f.x * k, z: h.z + f.z * k }; }
   if (mode === 'corner') { const sp = cornerSpot(2.4, 6); return sp ? { x: sp.c.x, z: sp.c.z } : null; }
   if (mode === 'behind') return spotBehind([2.4, 1.9], true);
-  if (mode === 'pop') { const { f, d } = freeAhead(); if (d < 1.5) return null; const k = Math.min(rand(1.6, 2.1), d); return { x: getHead().x + f.x * k, z: getHead().z + f.z * k }; }
+  if (mode === 'pop') { const { f, d } = freeAhead(); if (d < 1.05) return null; const k = Math.min(rand(1.5, 2.0), d); return { x: getHead().x + f.x * k, z: getHead().z + f.z * k }; }
   if (mode === 'turn') return spotBehind([1.8, 1.6], true);
   return null; }
 function startScream(mode, static_ = 0) { if (DAMA.state !== 'off') return false; const p = damaPlace(mode); if (!p) return false;
-  DAMA.g.position.set(p.x, 0, p.z); faceTo(DAMA.g, getHead()); setMorph(DAMA.rig, false); DAMA.g.visible = true; DAMA.mode = 'still';
-  DAMA.state = static_ ? 'static' : 'stand';
-  const quick = mode === 'pop' || mode === 'turn';
-  Object.assign(DS, { until: sim.t + (static_ || (mode === 'pop' ? 3 : mode === 'turn' ? 7 : rand(10, 16))), seenT: 0, trigAt: mode === 'front' ? 0.15 : mode === 'turn' ? 0.06 : mode === 'pop' ? rand(0.2, 0.45) : rand(0.35, 1.4), mode, major: false, quick });
-  if (mode === 'pop') { blackoutUntil = sim.t + 0.2; flickerUntil = sim.t + 0.55; }      // out of nowhere: she is there when the light comes back
+  const quick = mode === 'pop' || mode === 'turn' || mode === 'front';
+  DAMA.g.position.set(p.x, 0, p.z); faceTo(DAMA.g, getHead()); DAMA.g.visible = true; DAMA.lift = 0;
+  setMorph(DAMA.rig, quick && !static_); DAMA.mode = quick && !static_ ? 'scream' : 'still';   // quick screamers: the horror face and the pose are there from the first frame
+  DAMA.state = static_ ? 'static' : 'stand'; DS.born = sim.t;
+  Object.assign(DS, { until: sim.t + (static_ || (mode === 'pop' ? 3 : mode === 'turn' ? 7 : rand(10, 16))), seenT: 0, trigAt: mode === 'front' ? 0.05 : mode === 'turn' ? 0.03 : mode === 'pop' ? 0 : rand(0.35, 1.4), mode, major: false, quick });
+  if (mode === 'pop') { blackoutUntil = sim.t + 0.12; flickerUntil = sim.t + 0.35; }      // out of nowhere: she is there when the light comes back
   else if (mode === 'ahead' || mode === 'front') flickerUntil = sim.t + 0.5;
   if (mode === 'turn') sfxBreath(at(p.x, 1.6, p.z), 1);
   logEvent('dama', mode + (static_ ? ':aparicion' : '')); return true; }
-function endDama(why) { if (DAMA.state === 'off') return; DAMA.state = 'off'; DAMA.g.visible = false; setMorph(DAMA.rig, false); logEvent('dama_fin', why);
+function endDama(why) { if (DAMA.state === 'off') return; DAMA.state = 'off'; DAMA.g.visible = false; DAMA.lift = 0; DAMA.g.position.y = 0; setMorph(DAMA.rig, false); logEvent('dama_fin', why);
   if (DS.major) { DS.major = false; endMajor('scream', why === 'no_la_viste' ? 0.5 : 1); } }
 function damaStep(dt) {
   if (DAMA.state === 'off') return;
   const h = getHead(), p = DAMA.g.position, d = Math.hypot(h.x - p.x, h.z - p.z), seen = inView({ x: p.x, y: 1.55, z: p.z }, 0.7);
   if (DAMA.state === 'static') { faceTo(DAMA.g, h); if (sim.t > DS.until) endDama('aparicion'); return; }
   if (DAMA.state === 'stand') { faceTo(DAMA.g, h); if (seen) DS.seenT += dt;
-    if (DS.seenT > DS.trigAt || (seen && d < 2.2)) { DAMA.state = 'pre'; DAMA.mode = 'rise'; DS.until = sim.t + (DS.quick ? rand(0.18, 0.35) : rand(0.55, 1.15)); silence(DS.until - sim.t + 1.4); logEvent('dama_vista'); }
+    if (DS.mode === 'turn' && !seen && sim.t - DS.born > 3.5) { const q = damaPlace('pop') || damaPlace('front');
+      if (q) { p.set(q.x, 0, q.z); faceTo(DAMA.g, h); DS.mode = 'pop'; blackoutUntil = sim.t + 0.12; flickerUntil = sim.t + 0.35; DS.seenT = 1; } }
+    if (DS.mode === 'pop' || DS.seenT > DS.trigAt || (seen && d < 2.2)) { DAMA.state = 'pre'; DAMA.mode = 'rise'; DS.until = sim.t + (DS.quick ? rand(0.12, 0.22) : rand(0.55, 1.15)); if (DS.quick) DAMA.mode = 'scream'; silence(DS.until - sim.t + 1.4); logEvent('dama_vista'); }
     else if (d < 1.3) { DAMA.state = 'pre'; DS.until = sim.t + 0.15; }
     else if (sim.t > DS.until) endDama('no_la_viste');
     return; }
   if (DAMA.state === 'pre') { faceTo(DAMA.g, h);
     if (sim.t > DS.until) { DAMA.state = 'scream'; DAMA.mode = 'scream'; DS.t0 = sim.t; DS.until = sim.t + 0.9; DS.from = p.clone();
-      const ux = (h.x - p.x) / (d || 1), uz = (h.z - p.z) / (d || 1); DS.to = { x: h.x - ux * 0.78, z: h.z - uz * 0.78 };
+      const ux = (h.x - p.x) / (d || 1), uz = (h.z - p.z) / (d || 1), stop = Math.min(0.82, d); DS.to = { x: h.x - ux * stop, z: h.z - uz * stop };
       sfxStinger(); sfxScreamer(); flashRed(0.75); buzzAll(1, 650); heartReact(24); logEvent('screamer', DS.mode); }
     return; }
+  if ((DAMA.state === 'pre' || DAMA.state === 'scream') && DAMA.rig.model && DAMA.mode === 'scream') {
+    DAMA.rig.headG.getWorldPosition(tmpHead); const want = clamp((DAMA.lift || 0) + (h.y + 0.07 - tmpHead.y), -0.7, 0.35);
+    DAMA.lift = (DAMA.lift || 0) + (want - (DAMA.lift || 0)) * Math.min(1, dt * 25); p.y = DAMA.lift; }
   if (DAMA.state === 'scream') { const e = sim.t - DS.t0;
-    setMorph(DAMA.rig, !(e < 0.17 && Math.floor(e / 0.045) % 2 === 1));      // two violent flickers between the calm and the horror face
+    setMorph(DAMA.rig, DS.quick || !(e < 0.17 && Math.floor(e / 0.045) % 2 === 1));      // slow ones flicker between the calm and the horror face; quick ones stay horror
     const k = clamp(e / 0.12, 0, 1); p.x = lerp(DS.from.x, DS.to.x, k); p.z = lerp(DS.from.z, DS.to.z, k); faceTo(DAMA.g, h);
     if (e > 0.45) flickerUntil = sim.t + 0.1;
     if (sim.t > DS.until) { blackoutUntil = sim.t + 0.45; endDama('screamer'); } }
@@ -1943,16 +1967,16 @@ function endMajor(type, scale = 1) { DIR.last[type] = sim.t; DIR.major = ''; DIR
 const AMB_W = { stepsPass: 1, knock: 0.8, scream: 0.5, whisperEar: 1, scratchAbove: 1.3, slamFar: 0.6, breathBehind: 0.9, flicker: 1, blackout: 0.5, pa: 0.5, gurneyFar: 0.8, drip: 0.9, beepFar: 0.7 };
 function directorStep(dt) {
   if (!running || !algo.baseline) return;
-  if (!isFinite(DIR.nextCeil)) { DIR.nextCeil = sim.t + rand(5, 10); DIR.nextAmb = sim.t + rand(4, 9); DIR.nextPop = sim.t + rand(16, 28); DIR.trigger = rand(0.65, 1.0); }
+  if (!isFinite(DIR.nextCeil)) { DIR.nextCeil = sim.t + rand(5, 10); DIR.nextAmb = sim.t + rand(4, 9); DIR.nextPop = sim.t + rand(9, 14); DIR.trigger = rand(0.65, 1.0); }
   // spontaneous screamers: their own clock, never on top of a chase or right after another big scare
   if (sim.t > DIR.nextPop) {
     const calmSince = sim.t - Math.max(DIR.last.hunt, DIR.last.scream, DIR.last.hang);
-    if (!majorActive() && DAMA.state === 'off' && K.state === 'off' && calmSince > 10) {
+    if (!majorActive() && DAMA.state === 'off' && K.state === 'off' && calmSince > 6) {
       if (R.state !== 'off') endCeiling('cede_el_paso');
-      const ok = startScream(pickW({ pop: 2, turn: 1.1 })) || startScream('pop') || startScream('turn');
+      const ok = startScream(pickW({ pop: 2.2, turn: 1 })) || startScream('pop') || startScream('turn') || startScream('front');
       if (ok) logEvent('director', 'screamer_espontaneo');
-      DIR.nextPop = sim.t + (ok ? rand(20, 38) * (1 - 0.35 * hrAro) : 3);
-    } else DIR.nextPop = sim.t + rand(3, 6); }
+      DIR.nextPop = sim.t + (ok ? rand(13, 22) * (1 - 0.35 * hrAro) : 2);
+    } else DIR.nextPop = sim.t + rand(2, 4); }
   const busy = majorActive();
   if (!busy) {
     if (DIR.phase === 'relief') { if (sim.t > DIR.until) DIR.phase = 'explore'; }
@@ -2062,7 +2086,7 @@ function update(dt) {
   const h = getHead();
   keys.forEach(k => { if (k.taken) return; k.obj.rotation.y += dt * 1.5; k.obj.position.y = 1.1 + Math.sin(sim.t * 2 + k.c) * 0.06;
     if (Math.hypot(h.x - k.obj.position.x, h.z - k.obj.position.z) < 0.9) { k.taken = true; k.obj.visible = false; keysTaken++; $('keyCount').textContent = keysTaken; sfxPickup(); logEvent('key', String(keysTaken));
-      if (keysTaken === keys.length) { doorOpen = true; WAY.toKey.visible = false; WAY.toExit.visible = true; toast('Salida desbloqueada: sigue la línea verde'); sfxSlam(at(door.position.x, 1.5, door.position.z)); logEvent('door_open'); } } });
+      if (keysTaken === keys.length) { doorOpen = true; WAY.toExit.visible = true; toast('Salida desbloqueada: busca los letreros de SALIDA'); sfxSlam(at(door.position.x, 1.5, door.position.z)); logEvent('door_open'); } } });
   if (doorOpen && doorLift < WALL_H - 0.2) { doorLift = Math.min(WALL_H - 0.2, doorLift + dt * 1.2); door.position.y = WALL_H / 2 + doorLift; }
   const [c, r] = playerCell();
   if (!dragged() && !hidden && !majorActive() && DAMA.state === 'off') for (const tr of triggers) if (!tr.fired && tr.c === c && tr.r === r) fireScare(tr);
@@ -2098,7 +2122,7 @@ function saveSession(S) { const txt = JSON.stringify(S);
 function downloadSession(S) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' }));
   a.download = 'latido_' + S.name.replace(/[^\wáéíóúñÁÉÍÓÚÑ-]+/g, '_') + '_' + S.date.slice(0, 16).replace(/[:T]/g, '-') + '.json'; document.body.appendChild(a); a.click(); a.remove(); }
 let LAST_SESSION = null;
-function begin() { autoBaseline(); initAudio(); if (AC.state === 'suspended') AC.resume(); $('startScreen').hidden = true; running = true; startedAt = sim.t; logEvent('game_start'); setTimeout(() => toast('Sigue la línea roja del piso hasta la morgue', 4), 22000); }
+function begin() { autoBaseline(); initAudio(); if (AC.state === 'suspended') AC.resume(); $('startScreen').hidden = true; running = true; startedAt = sim.t; logEvent('game_start'); setTimeout(() => toast('Busca los avisos de la MORGUE en las paredes', 4), 22000); }
 function finish(outcome = 'escapo') { if (!running) return; running = false; logEvent(outcome === 'escapo' ? 'escape' : 'fin_sesion', outcome); const s = renderer.xr.getSession(); if (s) s.end(); if (document.pointerLockElement) document.exitPointerLock();
   const n = t => events.filter(e => e.type === t).length;
   LAST_SESSION = buildSession(outcome); const where = saveSession(LAST_SESSION);
@@ -2145,7 +2169,7 @@ function drawWrist() {
 if (innerWidth < 640) $('collapse').click();
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 loadCirujano(); loadEnfermera(); loadPaciente();
-window.__latido = { SESSION, finish, buildSession, ESP, espLive, PM, NM, KM, setMorphNurse: on => setMorph(DAMA.rig, on), mapFree: (x, z) => cellAt(x, z) !== '#', scene, hemi, camera, GURNEY, CHAIR, CURT, MON, MONS, SCARES, solids, scarePropsStep, DAMA, R, K, DS, RC, KC, DIR, lockers, decals, shut, sealed, startScream, startCeiling, startHunt, startMajor, toggleHide, get hidden() { return hidden; },
+window.__latido = { WAY, SESSION, finish, buildSession, ESP, espLive, PM, NM, KM, setMorphNurse: on => setMorph(DAMA.rig, on), mapFree: (x, z) => cellAt(x, z) !== '#', scene, hemi, camera, GURNEY, CHAIR, CURT, MON, MONS, SCARES, solids, scarePropsStep, DAMA, R, K, DS, RC, KC, DIR, lockers, decals, shut, sealed, startScream, startCeiling, startHunt, startMajor, toggleHide, get hidden() { return hidden; },
   get level() { return level; }, get hrAro() { return hrAro; }, flashlight, sim, algo, events, keys, triggers, dolly,
   tick: (sec, step = 0.02) => { for (let t = 0; t < sec; t += step) update(step); }, setYaw: v => { yaw = v; }, setPitch: v => { pitch = v; }, teleport: (c, r) => { dolly.position.set(cx(c), 0, cz(r)); } };
 </script>
